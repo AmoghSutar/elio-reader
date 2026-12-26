@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Runs the pen tests and copies out the screenshots of our own test page.
 mkdir -p results
+# The emulator's home screen sometimes freezes, and its "not responding" window then swallows the pen.
+adb shell settings put global hide_error_dialogs 1
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 run() {
