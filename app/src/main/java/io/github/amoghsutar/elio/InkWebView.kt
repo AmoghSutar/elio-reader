@@ -48,6 +48,7 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         /** A tap on [note], or on an empty spot while a note tool is chosen. */
         fun onTap(note: Note?, pageX: Float, pageY: Float)
         fun onNoteMoved(note: Note, byX: Float, byY: Float)
+        fun onScrolled()
     }
 
     var listener: Listener? = null
@@ -96,6 +97,11 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
     /** Screen pixels per page unit: screen density times the current zoom. */
     @Suppress("DEPRECATION")
     val pageScale: Float get() = scale
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        listener?.onScrolled()
+    }
 
     // ---- input ----
 

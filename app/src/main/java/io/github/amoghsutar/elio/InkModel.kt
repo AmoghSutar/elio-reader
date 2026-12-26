@@ -81,31 +81,41 @@ class InkDocument(val url: String, val layoutWidth: Int, val marks: MutableList<
         .put("format", FORMAT)
         .put("url", url)
         .put("layoutWidth", layoutWidth)
-        .put("strokes", JSONArray().also { all ->
-            for (s in strokes) all.put(JSONObject().apply {
-                put("color", s.color)
-                put("size", s.size.toDouble())
-                if (s.highlighter) put("highlighter", true)
-                putAnchor(s)
-                put("points", JSONArray().also { list ->
-                    for (p in s.points) {
-                        list.put(p.x.toDouble()).put(p.y.toDouble()).put(p.pressure.toDouble()).put(p.timeMs)
-                    }
-                })
-            })
-        })
-        .put("notes", JSONArray().also { all ->
-            for (n in notes) all.put(JSONObject().apply {
-                put("comment", n.comment).put("x", n.x.toDouble()).put("y", n.y.toDouble())
-                put("color", n.color).put("text", n.text)
-                putAnchor(n)
-            })
-        })
+        .put("strokes", JSONArray().also { all -> strokes.forEach { all.put(json(it)) } })
+        .put("notes", JSONArray().also { all -> notes.forEach { all.put(json(it)) } })
         .toString()
+
+    /** Adds what [other] has and this one does not. Positions only match if both use the same page width. */
+    fun mergedWith(other: InkDocument): InkDocument? {
+        if (other.marks.isEmpty()) return this
+        if (marks.isEmpty()) return other
+        if (layoutWidth != other.layoutWidth) return null
+        val have = marks.map { json(it).toString() }.toSet()
+        return InkDocument(url, layoutWidth, (marks + other.marks.filter { json(it).toString() !in have }).toMutableList())
+    }
 
     companion object {
         /** 1: strokes only. 2: adds highlighter and notes. */
         const val FORMAT = 2
+
+        private fun json(mark: Mark): JSONObject = when (mark) {
+            is InkStroke -> JSONObject().apply {
+                put("color", mark.color)
+                put("size", mark.size.toDouble())
+                if (mark.highlighter) put("highlighter", true)
+                putAnchor(mark)
+                put("points", JSONArray().also { list ->
+                    for (p in mark.points) {
+                        list.put(p.x.toDouble()).put(p.y.toDouble()).put(p.pressure.toDouble()).put(p.timeMs)
+                    }
+                })
+            }
+            is Note -> JSONObject().apply {
+                put("comment", mark.comment).put("x", mark.x.toDouble()).put("y", mark.y.toDouble())
+                put("color", mark.color).put("text", mark.text)
+                putAnchor(mark)
+            }
+        }
 
         private fun JSONObject.putAnchor(mark: Mark) {
             mark.anchor?.let {

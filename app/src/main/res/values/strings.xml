@@ -29,4 +29,46 @@
     <string name="ink_unreadable">The saved ink for this page could not be read. The file was kept and nothing was overwritten.</string>
     <string name="save_failed">Your ink could not be saved: %1$s</string>
     <string name="bad_address">That does not look like a web address</string>
+
+    <string name="library">Library</string>
+    <string name="save_offline">Save offline</string>
+    <string name="update_offline">Update offline copy</string>
+    <string name="search_hint">Search, or paste a link</string>
+    <string name="more">More</string>
+    <string name="favourite">Favourite</string>
+    <string name="all">All</string>
+    <string name="favourites">Favourites</string>
+    <string name="to_read">To read</string>
+    <string name="reading">Reading</string>
+    <string name="finished">Finished</string>
+    <string name="status">Move to</string>
+    <string name="categories">Categories</string>
+    <string name="new_category">New category</string>
+    <string name="delete_category">Delete the category “%1$s”? The pages in it stay in your library.</string>
+    <string name="remove">Remove</string>
+    <string name="remove_page">Remove “%1$s”? This deletes the offline copy and all your notes on it.</string>
+    <string name="library_empty">Your library is empty.\nPaste a link above, or share one to ELIO from another app.</string>
+    <string name="nothing_here">Nothing here yet</string>
+    <string name="save_later">Save for later</string>
+    <string name="open_now">Open now</string>
+    <string name="saving">Saving %1$s · %2$d files. Keep ELIO open.</string>
+    <string name="saved">Saved offline: %1$s</string>
+    <string name="save_page_failed">Could not save %1$s: %2$s</string>
+    <string name="not_a_page">this link is not a web page (%1$s)</string>
+    <string name="site_said_no">the site answered with error %1$d</string>
+    <string name="took_too_long">the page took too long to load</string>
+    <string name="state_offline">Offline</string>
+    <string name="state_online">Online only</string>
+    <string name="state_waiting">Saving…</string>
+    <plurals name="notes_count">
+        <item quantity="one">%1$d note</item>
+        <item quantity="other">%1$d notes</item>
+    </plurals>
+    <string name="back_up">Back up to a file</string>
+    <string name="restore">Restore from a backup</string>
+    <string name="backed_up">Backup saved</string>
+    <string name="restored">Backup restored</string>
+    <string name="restored_partly">Backup restored. Notes on %1$d pages were left as they are here, because they could not be combined safely.</string>
+    <string name="backup_failed">That did not work: %1$s</string>
+    <string name="not_a_backup">this file is not an ELIO backup</string>
 </resources>
