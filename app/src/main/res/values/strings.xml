@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ELIO</string>
+    <string name="address_hint">Paste a web address</string>
+    <string name="open">Open</string>
+    <string name="pen">Pen</string>
+    <string name="eraser">Eraser</string>
+    <string name="hand">Hand</string>
+    <string name="undo">Undo</string>
+    <string name="colour_black">Black ink</string>
+    <string name="colour_blue">Blue ink</string>
+    <string name="colour_red">Red ink</string>
+    <string name="load_failed">Could not open this page: %1$s</string>
+    <string name="ink_unreadable">The saved ink for this page could not be read. The file was kept and nothing was overwritten.</string>
+    <string name="save_failed">Your ink could not be saved: %1$s</string>
+    <string name="bad_address">That does not look like a web address</string>
+</resources>
