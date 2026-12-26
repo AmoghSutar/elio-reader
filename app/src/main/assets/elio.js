@@ -86,14 +86,18 @@
     // Goes back there, and keeps correcting while the page settles, until the reader touches it.
     resume(place) {
       const end = performance.now() + 4000;
-      let touched = false;
+      let touched = false, wanted = null, reached = 0;
       for (const e of ['touchstart', 'pointerdown', 'wheel', 'keydown'])
         addEventListener(e, () => { touched = true; }, { once: true, capture: true, passive: true });
       const go = () => {
         if (touched || performance.now() > end) return;
         const at = place.text && this.locate([place])[0];
         const y = Array.isArray(at) ? at[1] + place.offset : place.y;
+        // The paragraph has not moved but the view has: someone went elsewhere on purpose.
+        if (wanted !== null && Math.abs(y - wanted) < 2 && Math.abs(scrollY - reached) > 2) return;
         if (Math.abs(scrollY - y) > 2) scrollTo({ top: y, behavior: 'instant' });
+        wanted = y;
+        reached = scrollY;
         setTimeout(go, 250);
       };
       go();

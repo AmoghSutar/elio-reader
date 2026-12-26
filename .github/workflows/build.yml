@@ -40,6 +40,7 @@ jobs:
         with: { name: "ELIO-0.3.0-${{ env.KIND }}", path: ELIO-0.3.0.apk, overwrite: true }
   emulator:
     runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { attempt: [1, 2, 3, 4] } }
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -62,4 +63,4 @@ jobs:
           script: bash .github/emulator-tests.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: emulator-results, path: results/, retention-days: 3 }
+        with: { name: "emulator-results-${{ matrix.attempt }}", path: results/, retention-days: 3 }
