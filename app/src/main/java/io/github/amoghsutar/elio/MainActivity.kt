@@ -143,6 +143,9 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
         if (intent.action == Intent.ACTION_SEND) offerLink(url) else open(url)
     }
 
+    /** Late answers from a page can arrive after the screen has closed. */
+    private fun onDisk(work: () -> Unit) { if (!disk.isShutdown) disk.execute(work) }
+
     // ---- the library ----
 
     val inLibrary get() = findViewById<View>(R.id.library).visibility == View.VISIBLE
@@ -176,7 +179,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
     override fun libraryChanged() {
         library.changed()
         val json = library.toJson()
-        disk.execute {
+        onDisk {
             try { library.write(json) } catch (e: Exception) { main.post { toast(getString(R.string.save_failed, e.message)) } }
         }
         findViewById<View>(R.id.keep).isSelected = key?.let(library::find)?.savedAt?.let { it > 0 } == true
@@ -210,7 +213,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
                     savedAt = System.currentTimeMillis()
                     this.width = saved.width
                     toast(getString(R.string.saved, name))
-                } else disk.execute { copyFolder(saved.url).deleteRecursively() }
+                } else onDisk { copyFolder(saved.url).deleteRecursively() }
             }.onFailure { toast(getString(R.string.save_page_failed, page.name, it.message)) }
             libraryChanged()
             saveNext()
@@ -224,7 +227,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
         queue -= page
         if (key == page.url) closePage()
         libraryChanged()
-        disk.execute {
+        onDisk {
             store.delete(page.url)
             copyFolder(page.url).deleteRecursively()
         }
@@ -245,14 +248,14 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
 
     private fun backup() = Backup(filesDir, File(cacheDir, "restore"))
 
-    fun writeBackup(to: Uri) = disk.execute {
+    fun writeBackup(to: Uri) = onDisk {
         val result = runCatching { contentResolver.openOutputStream(to, "wt")!!.use { backup().write(it) } }
         main.post { toast(result.fold({ getString(R.string.backed_up) }, { getString(R.string.backup_failed, it.message) })) }
     }
 
     fun readBackup(from: Uri) {
         closePage()
-        disk.execute {
+        onDisk {
             val result = runCatching { contentResolver.openInputStream(from)!!.use { backup().restore(it) } }
             main.post {
                 result.onSuccess { restored ->
@@ -281,7 +284,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
         val at = key
         web.evaluateJavascript("window.__elio && document.body ? __elio.where() : null") { result ->
             val place = JSONTokener(result).nextValue() as? JSONObject ?: return@evaluateJavascript
-            if (key != at) return@evaluateJavascript
+            if (key != at || isDestroyed) return@evaluateJavascript
             page.place = place.toString()
             page.progress = place.optDouble("progress", page.progress)
             libraryChanged()
@@ -573,7 +576,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
         val doc = document ?: return
         val json = doc.toJson()
         library.find(doc.url)?.let { if (it.notes != doc.marks.size) { it.notes = doc.marks.size; libraryChanged() } }
-        disk.execute {
+        onDisk {
             try {
                 store.save(doc.url, json)
             } catch (e: Exception) {

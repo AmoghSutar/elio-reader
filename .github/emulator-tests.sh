@@ -16,6 +16,7 @@ run highlighterTextAndComments || own=1
 run savedPageWorksWithoutTheSite || own=1
 run thicknessButtonsLookDifferent || own=1
 run realPageOffline || echo "::warning::The offline check of the live website did not pass"
+adb shell cmd connectivity airplane-mode disable; sleep 5
 run realPage || echo "::warning::The check on the live website did not pass"
 for i in 1-written 2-section-opened 3-scrolled 4-reopened 5-turned 6-loop 7-notes 8-library 9-offline; do
   adb pull "/sdcard/Download/$i.png" results/ || true

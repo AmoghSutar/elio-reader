@@ -85,6 +85,8 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
     private val origins = HashMap<InProgressStrokeId, Origin>()
     private val built = HashMap<InkStroke, Path>()
     private var live: Live? = null
+    /** For the emulator tests: pen strokes started, ended and handed back by the ink library. */
+    val penCounts = IntArray(3)
     private var ignoreTouchUntilUp = false
     private var drag: Drag? = null
     private var fingerDown: Pair<Float, Float>? = null
@@ -201,6 +203,7 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         val size = if (marker) highlighterSize else penSize
         val wetColor = if (marker) seeThrough(color) else color
         val id = wetInk.startStroke(event, pointerId, brush(wetColor, size * pageScale, 0.1f, marker))
+        penCounts[0]++
         origins[id] = Origin(scrollX, scrollY, pageScale, color, size, marker)
         live = Live(pointerId, id)
     }
@@ -224,6 +227,7 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
 
     private fun endPen(pen: Live, event: MotionEvent) {
         live = null
+        if (pen.id != null) penCounts[1]++
         if (pen.id != null) wetInk.finishStroke(event, pen.pointerId, pen.id) else listener?.onEraseEnd()
     }
 
@@ -309,6 +313,7 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
     // ---- finished strokes ----
 
     override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
+        penCounts[2] += strokes.size
         for ((id, stroke) in strokes) {
             val o = origins.remove(id) ?: continue
             val inputs = stroke.inputs
