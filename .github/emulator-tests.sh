@@ -12,7 +12,7 @@ run() {
 }
 run inkStaysWithItsParagraph; own=$?
 run realPage || echo "::warning::The check on the live website did not pass"
-for i in 1-written 2-section-opened 3-scrolled 4-reopened 5-landscape; do
+for i in 1-written 2-section-opened 3-scrolled 4-reopened 5-turned; do
   adb pull "/sdcard/Download/$i.png" results/ || true
 done
 exit $own
