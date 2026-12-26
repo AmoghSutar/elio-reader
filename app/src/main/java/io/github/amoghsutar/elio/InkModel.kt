@@ -7,20 +7,34 @@ import kotlin.math.hypot
 /** One pen sample. Positions are in page units (CSS pixels), so they do not depend on zoom or screen. */
 data class InkPoint(val x: Float, val y: Float, val pressure: Float, val timeMs: Long)
 
-/** The text block a stroke belongs to, and where that block was when the stroke was drawn. */
+/** The text block something belongs to, and where that block was when it was added. */
 data class Anchor(val text: String, val occurrence: Int, val x: Float, val y: Float)
 
-class InkStroke(
-    val color: Int,
-    val size: Float,
-    val points: List<InkPoint>,
-    var anchor: Anchor? = null,
-) {
-    /** How far the anchor has moved since the stroke was drawn. Worked out on screen, never saved. */
+/** Anything the reader adds to a page. */
+sealed class Mark {
+    abstract val color: Int
+    /** The point used to find the nearest paragraph. */
+    abstract val x: Float
+    abstract val y: Float
+    var anchor: Anchor? = null
+
+    /** How far the anchor has moved since then. Worked out on screen, never saved. */
     var dx = 0f
     var dy = 0f
     var hidden = false
+}
 
+class InkStroke(
+    override val color: Int,
+    val size: Float,
+    val points: List<InkPoint>,
+    anchor: Anchor? = null,
+    val highlighter: Boolean = false,
+) : Mark() {
+    init { this.anchor = anchor }
+
+    override val x get() = points[0].x
+    override val y get() = points[0].y
     val left = points.minOf { it.x } - size
     val top = points.minOf { it.y } - size
     val right = points.maxOf { it.x } + size
@@ -29,11 +43,12 @@ class InkStroke(
     /** True if a point on the page is within [radius] of the ink, as it is drawn now. */
     fun touches(pageX: Float, pageY: Float, radius: Float): Boolean {
         if (hidden) return false
+        val reach = radius + size / 2
         val x = pageX - dx
         val y = pageY - dy
-        if (x < left - radius || x > right + radius || y < top - radius || y > bottom + radius) return false
-        if (points.size == 1) return hypot(points[0].x - x, points[0].y - y) <= radius
-        return points.zipWithNext().any { (a, b) -> distance(x, y, a, b) <= radius }
+        if (x < left - reach || x > right + reach || y < top - reach || y > bottom + reach) return false
+        if (points.size == 1) return hypot(points[0].x - x, points[0].y - y) <= reach
+        return points.zipWithNext().any { (a, b) -> distance(x, y, a, b) <= reach }
     }
 
     private fun distance(x: Float, y: Float, a: InkPoint, b: InkPoint): Float {
@@ -45,8 +60,22 @@ class InkStroke(
     }
 }
 
+/** Typed text shown on the page, or a comment shown as a small marker. Editing makes a new one, so undo stays simple. */
+class Note(
+    val comment: Boolean,
+    override val x: Float,
+    override val y: Float,
+    override val color: Int,
+    val text: String,
+    anchor: Anchor? = null,
+) : Mark() {
+    init { this.anchor = anchor }
+}
+
 /** Everything ELIO keeps about one page. */
-class InkDocument(val url: String, val layoutWidth: Int, val strokes: MutableList<InkStroke> = mutableListOf()) {
+class InkDocument(val url: String, val layoutWidth: Int, val marks: MutableList<Mark> = mutableListOf()) {
+    val strokes get() = marks.filterIsInstance<InkStroke>()
+    val notes get() = marks.filterIsInstance<Note>()
 
     fun toJson(): String = JSONObject()
         .put("format", FORMAT)
@@ -56,10 +85,8 @@ class InkDocument(val url: String, val layoutWidth: Int, val strokes: MutableLis
             for (s in strokes) all.put(JSONObject().apply {
                 put("color", s.color)
                 put("size", s.size.toDouble())
-                s.anchor?.let {
-                    put("anchor", JSONObject().put("text", it.text).put("n", it.occurrence)
-                        .put("x", it.x.toDouble()).put("y", it.y.toDouble()))
-                }
+                if (s.highlighter) put("highlighter", true)
+                putAnchor(s)
                 put("points", JSONArray().also { list ->
                     for (p in s.points) {
                         list.put(p.x.toDouble()).put(p.y.toDouble()).put(p.pressure.toDouble()).put(p.timeMs)
@@ -67,30 +94,78 @@ class InkDocument(val url: String, val layoutWidth: Int, val strokes: MutableLis
                 })
             })
         })
+        .put("notes", JSONArray().also { all ->
+            for (n in notes) all.put(JSONObject().apply {
+                put("comment", n.comment).put("x", n.x.toDouble()).put("y", n.y.toDouble())
+                put("color", n.color).put("text", n.text)
+                putAnchor(n)
+            })
+        })
         .toString()
 
     companion object {
-        const val FORMAT = 1
+        /** 1: strokes only. 2: adds highlighter and notes. */
+        const val FORMAT = 2
+
+        private fun JSONObject.putAnchor(mark: Mark) {
+            mark.anchor?.let {
+                put("anchor", JSONObject().put("text", it.text).put("n", it.occurrence)
+                    .put("x", it.x.toDouble()).put("y", it.y.toDouble()))
+            }
+        }
+
+        private fun JSONObject.anchor() = optJSONObject("anchor")?.let {
+            Anchor(it.getString("text"), it.getInt("n"), it.float("x"), it.float("y"))
+        }
+
+        private fun JSONObject.float(name: String) = getDouble(name).toFloat()
 
         fun fromJson(json: String): InkDocument {
             val o = JSONObject(json)
-            require(o.getInt("format") == FORMAT) { "Unknown ink format ${o.getInt("format")}" }
+            require(o.getInt("format") in 1..FORMAT) { "Unknown ink format ${o.getInt("format")}" }
+            val marks = mutableListOf<Mark>()
             val strokes = o.getJSONArray("strokes")
-            return InkDocument(o.getString("url"), o.getInt("layoutWidth"), MutableList(strokes.length()) { i ->
+            for (i in 0 until strokes.length()) {
                 val s = strokes.getJSONObject(i)
                 val p = s.getJSONArray("points")
-                InkStroke(
-                    s.getInt("color"),
-                    s.getDouble("size").toFloat(),
-                    List(p.length() / 4) { k ->
-                        InkPoint(p.getDouble(k * 4).toFloat(), p.getDouble(k * 4 + 1).toFloat(),
-                            p.getDouble(k * 4 + 2).toFloat(), p.getLong(k * 4 + 3))
-                    },
-                    s.optJSONObject("anchor")?.let {
-                        Anchor(it.getString("text"), it.getInt("n"), it.getDouble("x").toFloat(), it.getDouble("y").toFloat())
-                    },
-                )
-            })
+                val points = List(p.length() / 4) { k ->
+                    InkPoint(p.getDouble(k * 4).toFloat(), p.getDouble(k * 4 + 1).toFloat(),
+                        p.getDouble(k * 4 + 2).toFloat(), p.getLong(k * 4 + 3))
+                }
+                marks += InkStroke(s.getInt("color"), s.float("size"), points, s.anchor(), s.optBoolean("highlighter"))
+            }
+            val notes = o.optJSONArray("notes") ?: JSONArray()
+            for (i in 0 until notes.length()) {
+                val n = notes.getJSONObject(i)
+                marks += Note(n.getBoolean("comment"), n.float("x"), n.float("y"), n.getInt("color"), n.getString("text"), n.anchor())
+            }
+            return InkDocument(o.getString("url"), o.getInt("layoutWidth"), marks)
         }
+    }
+}
+
+/** One step the reader can undo: some marks went away and others appeared. */
+class Change(val removed: List<Mark>, val added: List<Mark>)
+
+class History {
+    private val undo = ArrayDeque<Change>()
+    private val redo = ArrayDeque<Change>()
+
+    fun did(change: Change) { undo.addLast(change); redo.clear() }
+    fun clear() { undo.clear(); redo.clear() }
+
+    fun undo(marks: MutableList<Mark>) = step(undo, redo) { swap(marks, it.added, it.removed) }
+    fun redo(marks: MutableList<Mark>) = step(redo, undo) { swap(marks, it.removed, it.added) }
+
+    private fun step(from: ArrayDeque<Change>, to: ArrayDeque<Change>, apply: (Change) -> Unit): Boolean {
+        val change = from.removeLastOrNull() ?: return false
+        apply(change)
+        to.addLast(change)
+        return true
+    }
+
+    private fun swap(marks: MutableList<Mark>, out: List<Mark>, back: List<Mark>) {
+        marks.removeAll(out.toSet())
+        marks.addAll(back)
     }
 }

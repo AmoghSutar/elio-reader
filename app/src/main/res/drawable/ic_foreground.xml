@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- A lowercase e whose crossbar is a highlighter stroke. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#F2A51F" android:pathData="M54,50m-15,0a15,15 0,1 1,30 0a15,15 0,1 1,-30 0" />
-    <path android:strokeColor="#F2A51F" android:strokeWidth="4" android:strokeLineCap="round"
-        android:pathData="M54,28V23M34,36L30,32M74,36L78,32M28,54H24M80,54H84" />
-    <path android:fillColor="#2B2118" android:pathData="M28,58Q42,54 54,61Q66,54 80,58V80Q66,76 54,83Q42,76 28,80Z" />
-    <path android:strokeColor="#FFF8EC" android:strokeWidth="2.5" android:strokeLineCap="round"
-        android:pathData="M54,62V81M35,65Q42,64 48,67M35,71Q42,70 48,73" />
+    <path android:strokeColor="#2B2118" android:strokeWidth="8" android:strokeLineCap="round"
+        android:pathData="M74.5,54A20.5,20.5 0,1 0,67.2 69.7" />
+    <path android:strokeColor="#F2A51F" android:strokeWidth="8" android:strokeLineCap="round"
+        android:pathData="M46,54H74.5" />
 </vector>

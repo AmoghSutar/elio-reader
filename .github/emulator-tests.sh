@@ -12,8 +12,9 @@ run() {
 }
 run inkStaysWithItsParagraph; own=$?
 run loopHasNoSpikes || own=1
+run highlighterTextAndComments || own=1
 run realPage || echo "::warning::The check on the live website did not pass"
-for i in 1-written 2-section-opened 3-scrolled 4-reopened 5-turned 6-loop; do
+for i in 1-written 2-section-opened 3-scrolled 4-reopened 5-turned 6-loop 7-notes; do
   adb pull "/sdcard/Download/$i.png" results/ || true
 done
 exit $own
