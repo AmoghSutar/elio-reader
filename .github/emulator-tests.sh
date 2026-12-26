@@ -11,8 +11,9 @@ run() {
   grep -q '^OK (' "results/$1.txt"
 }
 run inkStaysWithItsParagraph; own=$?
+run loopHasNoSpikes || own=1
 run realPage || echo "::warning::The check on the live website did not pass"
-for i in 1-written 2-section-opened 3-scrolled 4-reopened 5-turned; do
+for i in 1-written 2-section-opened 3-scrolled 4-reopened 5-turned 6-loop; do
   adb pull "/sdcard/Download/$i.png" results/ || true
 done
 exit $own

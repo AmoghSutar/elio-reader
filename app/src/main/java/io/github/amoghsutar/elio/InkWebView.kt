@@ -4,7 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
 import android.view.MotionEvent
 import android.webkit.WebView
 import androidx.ink.authoring.InProgressStrokeId
@@ -13,7 +14,7 @@ import androidx.ink.authoring.InProgressStrokesView
 import androidx.ink.brush.Brush
 import androidx.ink.brush.InputToolType
 import androidx.ink.brush.StockBrushes
-import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
+import androidx.ink.geometry.MutableVec
 import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.Stroke
 import androidx.input.motionprediction.MotionEventPredictor
@@ -46,11 +47,10 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
     private class Live(val pointerId: Int, val id: InProgressStrokeId?, val color: Int)
     private class Origin(val scrollX: Int, val scrollY: Int, val scale: Float, val color: Int)
 
-    private val renderer = CanvasStrokeRenderer.create()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val predictor by lazy { MotionEventPredictor.newInstance(this) }
     private val origins = HashMap<InProgressStrokeId, Origin>()
-    private val built = HashMap<InkStroke, Stroke>()
-    private val matrix = Matrix()
+    private val built = HashMap<InkStroke, Path>()
     private var live: Live? = null
     private var ignoreTouchUntilUp = false
 
@@ -191,19 +191,36 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         for (stroke in strokes) {
             if (stroke.hidden || stroke.right + stroke.dx < left || stroke.left + stroke.dx > right ||
                 stroke.bottom + stroke.dy < top || stroke.top + stroke.dy > bottom) continue
-            matrix.setScale(s, s)
-            matrix.preTranslate(stroke.dx, stroke.dy)
             canvas.save()
-            canvas.concat(matrix)
-            renderer.draw(canvas, built.getOrPut(stroke) { build(stroke) }, matrix)
+            canvas.scale(s, s)
+            canvas.translate(stroke.dx, stroke.dy)
+            paint.color = stroke.color
+            canvas.drawPath(built.getOrPut(stroke) { outline(stroke) }, paint)
             canvas.restore()
         }
     }
 
-    private fun build(stroke: InkStroke): Stroke {
+    /**
+     * The shape of a finished stroke as an ordinary filled path.
+     *
+     * The ink library's own CanvasStrokeRenderer draws a packed mesh, and on some devices (seen on a
+     * OnePlus Pad 3) the GPU unpacks part of it wrongly, which leaves tall spikes across the page.
+     * The outline has the same shape and does not go through that step.
+     */
+    private fun outline(stroke: InkStroke): Path {
         val batch = MutableStrokeInputBatch()
         for (p in stroke.points) batch.add(InputToolType.STYLUS, p.x, p.y, p.timeMs, pressure = p.pressure)
-        return Stroke(brush(stroke.color, stroke.size, 0.02f), batch)
+        val shape = Stroke(brush(stroke.color, stroke.size, 0.02f), batch).shape
+        val path = Path().apply { fillType = Path.FillType.WINDING }
+        val v = MutableVec()
+        for (group in 0 until shape.getRenderGroupCount()) for (o in 0 until shape.getOutlineCount(group)) {
+            for (i in 0 until shape.getOutlineVertexCount(group, o)) {
+                shape.populateOutlinePosition(group, o, i, v)
+                if (i == 0) path.moveTo(v.x, v.y) else path.lineTo(v.x, v.y)
+            }
+            path.close()
+        }
+        return path
     }
 
     private fun brush(color: Int, size: Float, epsilon: Float) =

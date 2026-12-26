@@ -18,9 +18,9 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew testDebugUnitTest lintDebug assembleDebug --stacktrace
-      - run: cp app/build/outputs/apk/debug/app-debug.apk ELIO-0.1.0-test.apk
+      - run: cp app/build/outputs/apk/debug/app-debug.apk ELIO-0.1.1-test.apk
       - uses: actions/upload-artifact@v4
-        with: { name: ELIO-0.1.0-test, path: ELIO-0.1.0-test.apk }
+        with: { name: ELIO-0.1.1-test, path: ELIO-0.1.1-test.apk }
   emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 45
