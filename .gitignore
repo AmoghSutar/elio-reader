@@ -1,0 +1,20 @@
+.gradle/
+build/
+.idea/
+*.iml
+local.properties
+.DS_Store
+
+# Never commit keys, credentials or personal reading material
+*.jks
+*.keystore
+*.p12
+keystore.properties
+google-services.json
+client_secret*.json
+.env
+/library/
+*.mht
+*.mhtml
+*.epub
+*.pdf

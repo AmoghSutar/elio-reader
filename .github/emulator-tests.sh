@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Runs the pen tests and copies out the screenshots of our own test page.
+mkdir -p results
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+run() {
+  adb logcat -c
+  adb shell am instrument -w -e class "io.github.amoghsutar.elio.PenTest#$1" \
+    io.github.amoghsutar.elio.test/androidx.test.runner.AndroidJUnitRunner | tee "results/$1.txt"
+  adb logcat -d -s ELIO:I AndroidRuntime:E chromium:E | tail -80 | tee "results/$1.log"
+  grep -q '^OK (' "results/$1.txt"
+}
+run inkStaysWithItsParagraph; own=$?
+run realPage || echo "::warning::The check on the live website did not pass"
+for i in 1-written 2-section-opened 3-scrolled 4-reopened 5-landscape; do
+  adb pull "/sdcard/Download/$i.png" results/ || true
+done
+exit $own
