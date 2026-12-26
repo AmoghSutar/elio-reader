@@ -1,23 +1,32 @@
 package io.github.amoghsutar.elio
 
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.InputType
+import android.text.TextUtils
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ListView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -40,18 +49,13 @@ import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity(), InkWebView.Listener {
 
-    private sealed interface Change {
-        class Drew(val stroke: InkStroke) : Change
-        class Erased(val strokes: List<InkStroke>) : Change
-    }
-
     lateinit var web: InkWebView
         private set
     private lateinit var address: EditText
     private lateinit var store: InkStore
     private val main = Handler(Looper.getMainLooper())
     private val saver = Executors.newSingleThreadExecutor()
-    private val undo = ArrayDeque<Change>()
+    private val history = History()
     private val erasing = mutableListOf<InkStroke>()
     private var script: ScriptHandler? = null
     private var locatePending = false
@@ -129,8 +133,8 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             }
         }
         findViewById<FrameLayout>(R.id.page).apply {
-            addView(web, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            addView(wetInk, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(web, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(wetInk, 1, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
     }
 
@@ -157,7 +161,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         val newKey = InkStore.pageKey(url)
         if (newKey == key) return
         key = newKey
-        undo.clear()
+        history.clear()
         erasing.clear()
         getPreferences(MODE_PRIVATE).edit().putString(LAST, url).apply()
         document = try {
@@ -167,61 +171,142 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             null
         }
         // Not drawn until the page says where each paragraph is.
-        document?.strokes?.forEach { it.hidden = it.anchor != null }
+        document?.marks?.forEach { it.hidden = it.anchor != null }
         refresh()
         locateInk()
     }
 
     // ---- ink ----
 
-    override fun onStrokeDrawn(stroke: InkStroke) {
+    /** Every change goes through here: the page, undo and the saved file always agree. */
+    private fun apply(removed: List<Mark>, added: List<Mark>) {
         val doc = document ?: return toast(getString(R.string.ink_unreadable))
-        doc.strokes += stroke
-        undo.addLast(Change.Drew(stroke))
+        doc.marks.removeAll(removed.toSet())
+        doc.marks.addAll(added)
+        history.did(Change(removed, added))
         refresh()
         save()
-        val first = stroke.points.first()
-        val js = String.format(Locale.ROOT, "window.__elio ? __elio.find(%f, %f) : null", first.x, first.y)
+        added.filter { it.anchor == null }.forEach { attach(doc, it) }
+    }
+
+    /** Remembers which paragraph a new mark belongs to. */
+    private fun attach(doc: InkDocument, mark: Mark) {
+        val js = String.format(Locale.ROOT, "window.__elio ? __elio.find(%f, %f) : null", mark.x, mark.y)
         web.evaluateJavascript(js) { result ->
             val a = JSONTokener(result).nextValue() as? JSONObject ?: return@evaluateJavascript
-            stroke.anchor = Anchor(a.getString("text"), a.getInt("n"), a.getDouble("x").toFloat(), a.getDouble("y").toFloat())
+            mark.anchor = Anchor(a.getString("text"), a.getInt("n"), a.getDouble("x").toFloat(), a.getDouble("y").toFloat())
             if (document === doc) save()
         }
     }
+
+    override fun onStrokeDrawn(stroke: InkStroke) = apply(emptyList(), listOf(stroke))
+
+    override fun onTap(note: Note?, pageX: Float, pageY: Float) {
+        if (note != null) return edit(note, note.comment, note.x, note.y)
+        edit(null, web.tool == Tool.COMMENT, pageX, pageY)
+    }
+
+    override fun onNoteMoved(note: Note, byX: Float, byY: Float) = apply(listOf(note),
+        listOf(Note(note.comment, note.x + note.dx + byX, note.y + note.dy + byY, note.color, note.text)))
+
+    /** Opens the box for a new note, or for [old]. */
+    private fun edit(old: Note?, comment: Boolean, x: Float, y: Float) {
+        if (document == null) return toast(getString(R.string.ink_unreadable))
+        if (editor?.isShowing == true) return
+        val doc = document
+        val input = EditText(this).apply {
+            id = R.id.note_input
+            setText(old?.text)
+            setSelection(length())
+            minLines = 3
+            maxLines = 10
+            gravity = Gravity.TOP
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        val margin = (20 * resources.displayMetrics.density).roundToInt()
+        val box = FrameLayout(this).apply { setPadding(margin, margin / 2, margin, 0); addView(input) }
+        editor = AlertDialog.Builder(this)
+            .setTitle(if (comment) R.string.write_comment else R.string.write_text)
+            .setView(box)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.save) { _, _ ->
+                val text = input.text.toString().trim()
+                if (document !== doc || text == old?.text.orEmpty()) return@setPositiveButton
+                val removed = listOfNotNull(old)
+                val added = if (text.isEmpty()) emptyList()
+                    else listOf(Note(comment, x, y, old?.color ?: web.penColor, text, old?.anchor).also {
+                        it.dx = old?.dx ?: 0f
+                        it.dy = old?.dy ?: 0f
+                    })
+                apply(removed, added)
+            }
+            .apply { if (old != null) setNeutralButton(R.string.delete) { _, _ -> if (document === doc) apply(listOf(old), emptyList()) } }
+            .create()
+            .also {
+                it.setCanceledOnTouchOutside(false)     // a stray palm must not throw away typing
+                it.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                it.show()
+            }
+        input.requestFocus()
+    }
+
+    var editor: AlertDialog? = null
+        private set
 
     override fun onErase(pageX: Float, pageY: Float, radius: Float) {
         val doc = document ?: return
         val hit = doc.strokes.filter { it.touches(pageX, pageY, radius) }
         if (hit.isEmpty()) return
-        doc.strokes.removeAll(hit.toSet())
+        doc.marks.removeAll(hit.toSet())
         erasing += hit
         refresh()
     }
 
     override fun onEraseEnd() {
         if (erasing.isEmpty()) return
-        undo.addLast(Change.Erased(erasing.toList()))
+        history.did(Change(erasing.toList(), emptyList()))
         erasing.clear()
         save()
     }
 
-    private fun undoLast() {
+    private fun step(back: Boolean) {
         val doc = document ?: return
-        when (val change = undo.removeLastOrNull() ?: return) {
-            is Change.Drew -> doc.strokes.remove(change.stroke)
-            is Change.Erased -> doc.strokes += change.strokes
-        }
+        if (!(if (back) history.undo(doc.marks) else history.redo(doc.marks))) return
         refresh()
         locateInk()
         save()
     }
 
-    private fun refresh() { web.strokes = document?.strokes?.toList().orEmpty() }
+    private fun refresh() {
+        web.marks = document?.marks?.toList().orEmpty()
+        val notes = document?.notes.orEmpty().sortedBy { it.y + it.dy }
+        findViewById<View>(R.id.empty).visibility = if (notes.isEmpty()) View.VISIBLE else View.GONE
+        findViewById<ListView>(R.id.list).apply {
+            adapter = object : ArrayAdapter<Note>(this@MainActivity, android.R.layout.simple_list_item_2, android.R.id.text1, notes) {
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                    super.getView(position, convertView, parent).also {
+                        val note = notes[position]
+                        it.findViewById<TextView>(android.R.id.text1).text = note.text
+                        it.findViewById<TextView>(android.R.id.text2).apply {
+                            text = note.anchor?.text
+                            maxLines = 1
+                            ellipsize = TextUtils.TruncateAt.END
+                        }
+                    }
+            }
+            setOnItemClickListener { _, _, i, _ -> show(notes[i]) }
+        }
+    }
+
+    private fun show(note: Note) {
+        if (note.hidden) return toast(getString(R.string.inside_closed))
+        web.evaluateJavascript(String.format(Locale.ROOT, "scrollTo(0, %f - innerHeight / 3)", note.y + note.dy), null)
+    }
 
     /** Asks the page where the anchored paragraphs are now, and moves the ink with them. */
     private fun locateInk() {
         val doc = document ?: return
-        val anchored = doc.strokes.filter { it.anchor != null }
+        val anchored = doc.marks.filter { it.anchor != null }
         if (anchored.isEmpty() || locatePending) return
         locatePending = true
         val wanted = JSONArray()
@@ -230,16 +315,16 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             locatePending = false
             if (document !== doc) return@evaluateJavascript locateInk()
             val places = JSONTokener(result).nextValue() as? JSONArray ?: return@evaluateJavascript
-            anchored.forEachIndexed { i, stroke ->
-                val anchor = stroke.anchor!!
+            anchored.forEachIndexed { i, mark ->
+                val anchor = mark.anchor!!
                 when (val place = places.get(i)) {
                     is JSONArray -> {
-                        stroke.dx = place.getDouble(0).toFloat() - anchor.x
-                        stroke.dy = place.getDouble(1).toFloat() - anchor.y
-                        stroke.hidden = false
+                        mark.dx = place.getDouble(0).toFloat() - anchor.x
+                        mark.dy = place.getDouble(1).toFloat() - anchor.y
+                        mark.hidden = false
                     }
-                    "hidden" -> stroke.hidden = true      // inside a closed section
-                    else -> stroke.hidden = false         // text changed: show it where it was drawn
+                    "hidden" -> mark.hidden = true      // inside a closed section
+                    else -> mark.hidden = false         // text changed: show it where it was drawn
                 }
             }
             web.invalidate()
@@ -261,24 +346,55 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     // ---- toolbar ----
 
     private fun setUpTools() {
-        val tools = mapOf(R.id.pen to Tool.PEN, R.id.eraser to Tool.ERASER, R.id.hand to Tool.HAND)
-        val colours = mapOf(R.id.black to 0xFF1A1A1A.toInt(), R.id.blue to 0xFF1F4FD8.toInt(), R.id.red to 0xFFD0281E.toInt())
+        val tools = mapOf(R.id.pen to Tool.PEN, R.id.highlighter to Tool.HIGHLIGHTER, R.id.text to Tool.TEXT,
+            R.id.comment to Tool.COMMENT, R.id.eraser to Tool.ERASER, R.id.hand to Tool.HAND)
+        val swatches = listOf(R.id.colour1, R.id.colour2, R.id.colour3)
+        val sizes = listOf(R.id.size1, R.id.size2, R.id.size3)
+        web.penColor = PEN_COLOURS[1]
+        web.highlighterColor = HIGHLIGHTER_COLOURS[0]
 
         fun show() {
+            val marker = web.tool == Tool.HIGHLIGHTER
+            val coloured = marker || web.tool == Tool.PEN || web.tool == Tool.TEXT
+            val sized = marker || web.tool == Tool.PEN
             tools.forEach { (id, tool) -> findViewById<View>(id).isSelected = web.tool == tool }
-            colours.forEach { (id, c) -> findViewById<View>(id).isSelected = web.tool == Tool.PEN && web.penColor == c }
-        }
-        tools.forEach { (id, tool) -> findViewById<View>(id).setOnClickListener { web.tool = tool; show() } }
-        colours.forEach { (id, c) ->
-            findViewById<ImageButton>(id).apply {
-                setColorFilter(c)
-                setOnClickListener { web.penColor = c; web.tool = Tool.PEN; show() }
+            swatches.forEachIndexed { i, id ->
+                val c = (if (marker) HIGHLIGHTER_COLOURS else PEN_COLOURS)[i]
+                findViewById<ImageButton>(id).apply {
+                    setColorFilter(c)
+                    isEnabled = coloured
+                    alpha = if (coloured) 1f else 0.3f
+                    isSelected = coloured && c == (if (marker) web.highlighterColor else web.penColor)
+                }
+            }
+            sizes.forEachIndexed { i, id ->
+                findViewById<ImageButton>(id).apply {
+                    setColorFilter(getColor(R.color.ink))
+                    isEnabled = sized
+                    alpha = if (sized) 1f else 0.3f
+                    isSelected = sized && if (marker) web.highlighterSize == HIGHLIGHTER_SIZES[i] else web.penSize == PEN_SIZES[i]
+                }
             }
         }
-        web.penColor = colours.getValue(R.id.blue)
+        tools.forEach { (id, tool) -> findViewById<View>(id).setOnClickListener { web.tool = tool; show() } }
+        swatches.forEachIndexed { i, id -> findViewById<View>(id).setOnClickListener {
+            if (web.tool == Tool.HIGHLIGHTER) web.highlighterColor = HIGHLIGHTER_COLOURS[i] else web.penColor = PEN_COLOURS[i]
+            show()
+        } }
+        sizes.forEachIndexed { i, id -> findViewById<View>(id).setOnClickListener {
+            if (web.tool == Tool.HIGHLIGHTER) web.highlighterSize = HIGHLIGHTER_SIZES[i] else web.penSize = PEN_SIZES[i]
+            show()
+        } }
         show()
 
-        findViewById<View>(R.id.undo).setOnClickListener { undoLast() }
+        findViewById<View>(R.id.undo).setOnClickListener { step(back = true) }
+        findViewById<View>(R.id.redo).setOnClickListener { step(back = false) }
+        findViewById<View>(R.id.notes).setOnClickListener {
+            val panel = findViewById<View>(R.id.panel)
+            val open = panel.visibility != View.VISIBLE
+            panel.visibility = if (open) View.VISIBLE else View.GONE
+            it.isSelected = open
+        }
         findViewById<View>(R.id.open).setOnClickListener { openTyped() }
         address.setOnEditorActionListener { _, _, _ -> openTyped(); true }
     }
@@ -295,5 +411,9 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     companion object {
         const val FIRST_PAGE = "https://ai-2027.com/"
         private const val LAST = "last_page"
+        val PEN_COLOURS = intArrayOf(0xFF1A1A1A.toInt(), 0xFF1F4FD8.toInt(), 0xFFD0281E.toInt())
+        val HIGHLIGHTER_COLOURS = intArrayOf(0xFFFFE95C.toInt(), 0xFFB4F0A0.toInt(), 0xFFFFBCD6.toInt())
+        val PEN_SIZES = floatArrayOf(1.6f, 2.6f, 4.5f)
+        val HIGHLIGHTER_SIZES = floatArrayOf(14f, 22f, 32f)
     }
 }

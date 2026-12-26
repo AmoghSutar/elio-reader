@@ -20,6 +20,19 @@
         <item name="android:clickable">true</item>
         <item name="android:focusable">true</item>
     </style>
+    <style name="IconTool">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:padding">12dp</item>
+        <item name="android:scaleType">fitCenter</item>
+        <item name="android:background">@drawable/tool_bg</item>
+    </style>
+    <style name="Divider">
+        <item name="android:layout_width">1dp</item>
+        <item name="android:layout_height">24dp</item>
+        <item name="android:layout_marginHorizontal">8dp</item>
+        <item name="android:background">#332B2118</item>
+    </style>
     <style name="Swatch">
         <item name="android:layout_width">48dp</item>
         <item name="android:layout_height">48dp</item>

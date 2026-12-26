@@ -17,10 +17,27 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew testDebugUnitTest lintDebug assembleDebug --stacktrace
-      - run: cp app/build/outputs/apk/debug/app-debug.apk ELIO-0.1.1-test.apk
+      - name: Unpack the signing key
+        env:
+          SIGNING: ${{ secrets.ELIO_SIGNING }}
+        run: |
+          if [ -z "$SIGNING" ]; then
+            echo "::warning::ELIO_SIGNING is not set. This APK has a temporary key and cannot update an installed ELIO."
+            echo "KIND=temporary-key" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          password="${SIGNING%%:*}"
+          echo "::add-mask::$password"
+          printf '%s' "${SIGNING#*:}" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/elio.p12"
+          keytool -list -keystore "$RUNNER_TEMP/elio.p12" -storepass "$password" -alias elio > /dev/null
+          echo "ELIO_KEY_FILE=$RUNNER_TEMP/elio.p12" >> "$GITHUB_ENV"
+          echo "ELIO_KEY_PASSWORD=$password" >> "$GITHUB_ENV"
+          echo "KIND=permanent-key" >> "$GITHUB_ENV"
+      - run: ./gradlew testDebugUnitTest lintDebug assembleRelease --stacktrace
+      - run: cp app/build/outputs/apk/release/app-release.apk ELIO-0.2.0.apk
+      - run: $(ls -d $ANDROID_HOME/build-tools/* | tail -1)/apksigner verify --print-certs ELIO-0.2.0.apk
       - uses: actions/upload-artifact@v4
-        with: { name: ELIO-0.1.1-test, path: ELIO-0.1.1-test.apk }
+        with: { name: "ELIO-0.2.0-${{ env.KIND }}", path: ELIO-0.2.0.apk, overwrite: true }
   emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 45

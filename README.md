@@ -2,14 +2,15 @@
 
 **Illuminate your ideas.** Read and write on anything: web pages, PDFs, ebooks and documents.
 
-ELIO is an Android reading app for phones and tablets with a pen. It is at step 1, a test of the pen on real web pages.
+ELIO is an Android reading app for phones and tablets with a pen.
 
 ## What works now
 
 - Open a web page by address, or share a link to ELIO from another app. The page's own fonts, layout and scroll effects run as normal.
-- Write with the stylus and scroll or zoom with your fingers. Eraser, undo and three ink colours.
-- Ink is saved on the device and comes back when you reopen the page.
-- Ink stays with its paragraph when the page above it grows or shrinks.
+- Pen and highlighter in three colours and three sizes. Eraser, undo and redo. The pen writes while your fingers scroll and zoom.
+- Typed text on the page, and comments behind a small marker. A side panel lists both.
+- Everything is saved on the device and comes back when you reopen the page.
+- Notes stay with their paragraph when the page above them grows or shrinks.
 
 Not there yet: offline copies, PDFs, ebooks, documents, the library and sync.
 
@@ -26,4 +27,4 @@ The stroke under the pen is drawn by Android's [Ink API](https://developer.andro
 
 ## Build
 
-Every push builds a test APK under **Actions**. Locally: `./gradlew assembleDebug` (JDK 17 and the Android SDK).
+Every push builds an APK under **Actions**. Locally: `./gradlew assembleDebug` (JDK 17 and the Android SDK).

@@ -2,11 +2,15 @@ package io.github.amoghsutar.elio
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.webkit.WebView
 import androidx.ink.authoring.InProgressStrokeId
 import androidx.ink.authoring.InProgressStrokesFinishedListener
@@ -18,8 +22,13 @@ import androidx.ink.geometry.MutableVec
 import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.Stroke
 import androidx.input.motionprediction.MotionEventPredictor
+import kotlin.math.hypot
+import kotlin.math.min
 
-enum class Tool { PEN, ERASER, HAND }
+enum class Tool {
+    PEN, HIGHLIGHTER, TEXT, COMMENT, ERASER, HAND;
+    val placesNotes get() = this == TEXT || this == COMMENT
+}
 
 /**
  * A web page you can write on. The stylus writes and fingers scroll or zoom.
@@ -36,16 +45,39 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         fun onStrokeDrawn(stroke: InkStroke)
         fun onErase(pageX: Float, pageY: Float, radius: Float)
         fun onEraseEnd()
+        /** A tap on [note], or on an empty spot while a note tool is chosen. */
+        fun onTap(note: Note?, pageX: Float, pageY: Float)
+        fun onNoteMoved(note: Note, byX: Float, byY: Float)
     }
 
     var listener: Listener? = null
     var tool = Tool.PEN
     var penColor = Color.BLACK
-    var strokes: List<InkStroke> = emptyList()
-        set(value) { field = value; built.keys.retainAll(value.toSet()); invalidate() }
+    var penSize = 2.6f                 // page units
+    var highlighterColor = Color.YELLOW
+    var highlighterSize = 22f
 
-    private class Live(val pointerId: Int, val id: InProgressStrokeId?, val color: Int)
-    private class Origin(val scrollX: Int, val scrollY: Int, val scale: Float, val color: Int)
+    var marks: List<Mark> = emptyList()
+        set(value) {
+            field = value
+            strokes = value.filterIsInstance<InkStroke>().sortedBy { !it.highlighter }   // pen on top
+            notes = value.filterIsInstance<Note>()
+            built.keys.retainAll(strokes.toSet())
+            layouts.keys.retainAll(notes.toSet())
+            invalidate()
+        }
+    private var strokes: List<InkStroke> = emptyList()
+    private var notes: List<Note> = emptyList()
+
+    private class Live(val pointerId: Int, val id: InProgressStrokeId?)
+    private class Origin(val scrollX: Int, val scrollY: Int, val scale: Float, val color: Int, val size: Float, val highlighter: Boolean)
+
+    /** A pen or finger that is tapping a spot or dragging a note. */
+    private class Drag(val pointerId: Int, val note: Note?, val startX: Float, val startY: Float) {
+        var moved = false
+        var byX = 0f
+        var byY = 0f
+    }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val predictor by lazy { MotionEventPredictor.newInstance(this) }
@@ -53,6 +85,11 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
     private val built = HashMap<InkStroke, Path>()
     private var live: Live? = null
     private var ignoreTouchUntilUp = false
+    private var drag: Drag? = null
+    private var fingerDown: Pair<Float, Float>? = null
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private val layouts = HashMap<Note, StaticLayout>()
+    private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { blendMode = BlendMode.MULTIPLY }
 
     init { wetInk.addFinishedStrokesListener(this) }
 
@@ -71,10 +108,20 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         when (action(event)) {
             MotionEvent.ACTION_DOWN -> {
                 ignoreTouchUntilUp = false
+                drag = null
+                val note = noteAt(event.x, event.y)
+                if (tool.placesNotes && (isPen || note != null)) {
+                    cancelPageTouch(event)
+                    drag = Drag(event.getPointerId(0), note, event.x, event.y)
+                    return true
+                }
+                fingerDown = event.x to event.y
                 if (isPen && tool != Tool.HAND) { startPen(event, index); return true }
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                if (live == null && isPen && tool != Tool.HAND) {
+                fingerDown = null
+                if (drag != null) return true
+                if (live == null && isPen && tool != Tool.HAND && !tool.placesNotes) {
                     // The pen lands while a finger or palm is already down: drop that gesture.
                     cancelPageTouch(event)
                     ignoreTouchUntilUp = true
@@ -82,15 +129,41 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
                     return true
                 }
             }
-            MotionEvent.ACTION_MOVE -> live?.let { movePen(it, event); return true }
-            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> live?.let {
-                if (event.getPointerId(index) == it.pointerId) {
-                    endPen(it, event)
-                    ignoreTouchUntilUp = event.pointerCount > 1
-                }
-                return true
+            MotionEvent.ACTION_MOVE -> {
+                live?.let { movePen(it, event); return true }
+                drag?.let { moveNote(it, event); return true }
+                fingerDown?.let { (x, y) -> if (hypot(event.x - x, event.y - y) > slop) fingerDown = null }
             }
-            MotionEvent.ACTION_CANCEL -> live?.let { cancelPen(it, event); return true }
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+                live?.let {
+                    if (event.getPointerId(index) == it.pointerId) {
+                        endPen(it, event)
+                        ignoreTouchUntilUp = event.pointerCount > 1
+                    }
+                    return true
+                }
+                drag?.let {
+                    if (event.getPointerId(index) == it.pointerId) {
+                        dropNote(it)
+                        ignoreTouchUntilUp = event.pointerCount > 1
+                    }
+                    return true
+                }
+                if (fingerDown != null && event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()) {
+                    val note = noteAt(event.x, event.y)
+                    // Comments open with a finger tap whatever the tool. Text opens only with a note tool.
+                    if (tool.placesNotes || note?.comment == true) {
+                        cancelPageTouch(event)
+                        tapped(note, event.x, event.y)
+                        return true
+                    }
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                fingerDown = null
+                live?.let { cancelPen(it, event); return true }
+                drag?.let { drag = null; invalidate(); return true }
+            }
         }
         // While the pen is down, everything else is a resting palm.
         if (live != null || ignoreTouchUntilUp) return true
@@ -112,14 +185,18 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         val buttonHeld = event.buttonState and
             (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY) != 0 || event.actionMasked == 211
         if (tool == Tool.ERASER || buttonHeld || event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER) {
-            live = Live(pointerId, null, 0)
+            live = Live(pointerId, null)
             erase(event.getX(index), event.getY(index))
             return
         }
         predictor.record(event)
-        val id = wetInk.startStroke(event, pointerId, brush(penColor, PEN_SIZE * pageScale, 0.1f))
-        origins[id] = Origin(scrollX, scrollY, pageScale, penColor)
-        live = Live(pointerId, id, penColor)
+        val marker = tool == Tool.HIGHLIGHTER
+        val color = if (marker) highlighterColor else penColor
+        val size = if (marker) highlighterSize else penSize
+        val wetColor = if (marker) seeThrough(color) else color
+        val id = wetInk.startStroke(event, pointerId, brush(wetColor, size * pageScale, 0.1f, marker))
+        origins[id] = Origin(scrollX, scrollY, pageScale, color, size, marker)
+        live = Live(pointerId, id)
     }
 
     private fun movePen(pen: Live, event: MotionEvent) {
@@ -165,6 +242,64 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         listener?.onErase((x + scrollX) / s, (y + scrollY) / s, ERASER_DP * resources.displayMetrics.density / s)
     }
 
+    // ---- notes ----
+
+    private fun moveNote(d: Drag, event: MotionEvent) {
+        val i = event.findPointerIndex(d.pointerId)
+        if (i < 0) return
+        val x = event.getX(i) - d.startX
+        val y = event.getY(i) - d.startY
+        if (hypot(x, y) > slop) d.moved = true
+        if (!d.moved) return
+        d.byX = x / pageScale
+        d.byY = y / pageScale
+        invalidate()
+    }
+
+    private fun dropNote(d: Drag) {
+        drag = null
+        if (!d.moved) tapped(d.note, d.startX, d.startY)
+        else if (d.note != null) listener?.onNoteMoved(d.note, d.byX, d.byY)
+        invalidate()
+    }
+
+    private fun tapped(note: Note?, x: Float, y: Float) {
+        listener?.onTap(note, (x + scrollX) / pageScale, (y + scrollY) / pageScale)
+    }
+
+    private fun noteAt(viewX: Float, viewY: Float): Note? {
+        val x = (viewX + scrollX) / pageScale
+        val y = (viewY + scrollY) / pageScale
+        val reach = 6 * resources.displayMetrics.density / pageScale
+        return notes.lastOrNull {
+            val (w, h) = if (it.comment) MARKER to MARKER else layout(it).run { width.toFloat() to height.toFloat() }
+            val left = it.x + it.dx
+            val top = it.y + it.dy
+            !it.hidden && x in left - reach..left + w + reach && y in top - reach..top + h + reach
+        }
+    }
+
+    private fun layout(note: Note) = layouts.getOrPut(note) {
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { textSize = TEXT_SIZE; color = note.color }
+        val longest = note.text.lines().maxOf { StaticLayout.getDesiredWidth(it, paint) }
+        StaticLayout.Builder.obtain(note.text, 0, note.text.length, paint, min(longest + 2, TEXT_WIDTH).toInt().coerceAtLeast(1)).build()
+    }
+
+    private fun drawNote(canvas: Canvas, note: Note) {
+        val d = drag?.takeIf { it.note === note }
+        canvas.save()
+        canvas.scale(pageScale, pageScale)
+        canvas.translate(note.x + note.dx + (d?.byX ?: 0f), note.y + note.dy + (d?.byY ?: 0f))
+        if (note.comment) {
+            paint.color = MARKER_FILL
+            canvas.drawPath(MARKER_SHAPE, paint)
+            paint.color = MARKER_LINES
+            canvas.drawRect(6f, 7f, 18f, 8.6f, paint)
+            canvas.drawRect(6f, 11f, 14f, 12.6f, paint)
+        } else layout(note).draw(canvas)
+        canvas.restore()
+    }
+
     // ---- finished strokes ----
 
     override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
@@ -175,7 +310,7 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
                 val p = inputs.get(i)
                 InkPoint((p.x + o.scrollX) / o.scale, (p.y + o.scrollY) / o.scale, p.pressure, p.elapsedTimeMillis)
             }
-            if (points.isNotEmpty()) listener?.onStrokeDrawn(InkStroke(o.color, PEN_SIZE, points))
+            if (points.isNotEmpty()) listener?.onStrokeDrawn(InkStroke(o.color, o.size, points, highlighter = o.highlighter))
         }
         invalidate()
         wetInk.removeFinishedStrokes(strokes.keys)
@@ -194,10 +329,13 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
             canvas.save()
             canvas.scale(s, s)
             canvas.translate(stroke.dx, stroke.dy)
-            paint.color = stroke.color
-            canvas.drawPath(built.getOrPut(stroke) { outline(stroke) }, paint)
+            // Multiply keeps the words dark under the highlighter, like real ink on paper.
+            val p = if (stroke.highlighter) highlightPaint else paint
+            p.color = stroke.color
+            canvas.drawPath(built.getOrPut(stroke) { outline(stroke) }, p)
             canvas.restore()
         }
+        for (note in notes) if (!note.hidden) drawNote(canvas, note)
     }
 
     /**
@@ -210,7 +348,7 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
     private fun outline(stroke: InkStroke): Path {
         val batch = MutableStrokeInputBatch()
         for (p in stroke.points) batch.add(InputToolType.STYLUS, p.x, p.y, p.timeMs, pressure = p.pressure)
-        val shape = Stroke(brush(stroke.color, stroke.size, 0.02f), batch).shape
+        val shape = Stroke(brush(stroke.color, stroke.size, 0.02f, stroke.highlighter), batch).shape
         val path = Path().apply { fillType = Path.FillType.WINDING }
         val v = MutableVec()
         for (group in 0 until shape.getRenderGroupCount()) for (o in 0 until shape.getOutlineCount(group)) {
@@ -223,11 +361,25 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         return path
     }
 
-    private fun brush(color: Int, size: Float, epsilon: Float) =
-        Brush.createWithColorIntArgb(StockBrushes.pressurePen(), color, size, epsilon)
+    private fun brush(color: Int, size: Float, epsilon: Float, highlighter: Boolean) = Brush.createWithColorIntArgb(
+        if (highlighter) StockBrushes.highlighter() else StockBrushes.pressurePen(), color, size, epsilon)
+
+    /** The half see-through colour that looks like [c] on white, for the stroke still under the pen. */
+    private fun seeThrough(c: Int): Int {
+        fun part(v: Int) = (255 - (255 - v) * 2).coerceIn(0, 255)
+        return Color.argb(128, part(Color.red(c)), part(Color.green(c)), part(Color.blue(c)))
+    }
 
     companion object {
-        const val PEN_SIZE = 2.6f      // page units
         const val ERASER_DP = 8f
+        const val TEXT_SIZE = 18f      // page units, like the rest below
+        const val TEXT_WIDTH = 320f
+        const val MARKER = 24f
+        private const val MARKER_FILL = 0xFFF2A51F.toInt()
+        private const val MARKER_LINES = 0xFF2B2118.toInt()
+        private val MARKER_SHAPE = Path().apply {
+            addRoundRect(1f, 2f, 23f, 18f, 4f, 4f, Path.Direction.CW)
+            moveTo(6f, 17f); lineTo(6f, 23f); lineTo(12f, 17f); close()
+        }
     }
 }

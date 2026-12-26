@@ -10,9 +10,22 @@ android {
         applicationId = "io.github.amoghsutar.elio"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    // The permanent key lives only in GitHub's secret storage. Without it, a temporary debug key is used.
+    val keyFile = System.getenv("ELIO_KEY_FILE")
+    signingConfigs {
+        if (keyFile != null) create("permanent") {
+            storeFile = file(keyFile)
+            storePassword = System.getenv("ELIO_KEY_PASSWORD")
+            keyAlias = "elio"
+            keyPassword = System.getenv("ELIO_KEY_PASSWORD")
+        }
+    }
+    buildTypes {
+        release { signingConfig = signingConfigs.getByName(if (keyFile != null) "permanent" else "debug") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
