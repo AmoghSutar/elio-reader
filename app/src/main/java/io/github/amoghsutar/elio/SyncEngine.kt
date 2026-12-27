@@ -89,7 +89,7 @@ class SyncEngine(private val device: DeviceFiles, private val remote: Remote, pr
         val first = there.firstOrNull()
         if (mine == null && first == null) return
         val myChange = mine != null && md5(mine) != before?.mine
-        val theirChange = first != null && (first.md5 != before?.theirs || there.size > 1)
+        val theirChange = first != null && (mine == null || first.md5 != before?.theirs || there.size > 1)
         if (first != null && !myChange && !theirChange) return
 
         val baseFile = File(state, "$key.$part.json")
