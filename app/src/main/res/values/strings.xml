@@ -2,7 +2,16 @@
 <resources>
     <string name="app_name">ELIO</string>
     <string name="address_hint">Paste a web address</string>
-    <string name="open">Go</string>
+    <string name="open">Open</string>
+    <string name="link_title">Web address</string>
+    <string name="copy_link">Copy link</string>
+    <string name="link_copied">Link copied</string>
+    <string name="change_link">Change or copy the web address</string>
+    <string name="grip">Drag to move the toolbar</string>
+    <string name="fold">Make the toolbar small</string>
+    <string name="unfold">Show all tools</string>
+    <string name="notes_title">Notes on this page</string>
+    <string name="close">Close</string>
     <string name="pen">Pen</string>
     <string name="eraser">Eraser</string>
     <string name="hand">Hand</string>
@@ -71,4 +80,14 @@
     <string name="drive_off">The Google Drive API is still switched off in the setup</string>
     <string name="drive_full">Your Google Drive is full</string>
     <string name="sign_in_again">Google wants you to sign in again</string>
+
+    <string name="update_none">You have the newest version</string>
+    <string name="update_checking">Looking for a newer version…</string>
+    <string name="update_failed">The update did not work: %1$s</string>
+    <string name="update_offline">No connection. Try again when you are online</string>
+    <string name="update_allow">Allow ELIO to install its own updates, then come back. Android asks this once.</string>
+    <string name="update_loading">Downloading %1$d%%</string>
+    <string name="update_installing">Installing. ELIO closes for a moment, then you can open it again</string>
+    <string name="update_stopped">Update stopped. Nothing was changed</string>
+    <string name="updated">ELIO is now version %1$s</string>
 </resources>

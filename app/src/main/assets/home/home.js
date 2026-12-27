@@ -13,6 +13,39 @@ const ICON = {
   group: 'M4 5h6v6H4ZM14 5h6v6h-6ZM4 15h6v5H4ZM14 15h6v5h-6Z', cloud: 'M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9.5 4.3 4.3 0 0 1 17.5 18Z',
   sync: 'M4.5 12a7.5 7.5 0 0 1 13-5l2 2M19.5 4.5V9H15M19.5 12a7.5 7.5 0 0 1-13 5l-2-2M4.5 19.5V15H9', box: 'M4 8h16v12H4ZM3 4h18v4H3ZM10 12h4', out: 'M14 4h5v16h-5M4 12h10M10 8l4 4-4 4', pen: 'M4 20l1-4.5L16.5 4 20 7.5 8.5 19Z'
 };
+
+/**
+ * Wallpapers for groups, drawn in the group's own colour. Letters are how strong a filled shape is: a faint, b soft, c clear.
+ * l is a line, t a thick line. All sit at the lower right, because the name is at the upper left.
+ */
+const WALLS = {
+  study: ['Desk lamp', /stud|learn|school|uni|lectur|exam|course|class|homework|lern/, 'a M158 42L112 130H214Z|t M176 130V78L146 44|c M130 50A24 24 0 0 1 164 26L152 58Z|c M150 124H200V130H150Z|b M86 116H138V130H86Z|c M92 102H132V116H92Z|b M88 88H124V102H88Z'],
+  leisure: ['Hills', /leisure|fun|relax|weekend|hobb|free|chill|freizeit/, 'c M168 26A19 19 0 1 1 130 26A19 19 0 1 1 168 26Z|a M30 130C70 82 112 72 146 100S190 86 220 74V130Z|b M70 130C108 98 146 98 172 116S206 108 220 104V130Z|c M120 130C146 116 176 116 220 126V130Z'],
+  work: ['City', /work|job|office|business|career|client|arbeit|compan|startup/, 'a M84 78H112V130H84Z|b M108 52H138V130H108Z|a M134 88H158V130H134Z|c M154 34H186V130H154Z|b M182 66H214V130H182Z|k M162 46H168V54H162ZM173 46H179V54H173ZM162 64H168V72H162ZM173 64H179V72H173ZM162 82H168V90H162ZM173 82H179V90H173Z'],
+  tech: ['Circuit', /tech|robot|ai\b|machine|electr|engineer|data|automat|ml\b/, 'l M80 130V104L104 80H150|l M108 130V112L122 98H168V66|l M150 80V44L170 24H214|l M136 130V120H190V92L214 68|c M150 73a7 7 0 1 0 .1 0Z|c M168 59a7 7 0 1 0 .1 0Z|b M190 85a7 7 0 1 0 .1 0Z|b M104 73a7 7 0 1 0 .1 0Z'],
+  code: ['Code', /code|coding|program|software|dev\b|web/, 't M116 58L84 90L116 122|t M176 58L208 90L176 122|u M160 46L132 134'],
+  science: ['Orbits', /scien|physic|chem|math|space|astro|bio|research|paper/, 'c M148 68a14 14 0 1 0 .1 0Z|l M68 82a80 30 0 1 0 160 0a80 30 0 1 0 -160 0|m M108 14a80 30 60 1 0 80 138a80 30 60 1 0 -80 -138|b M84 58a7 7 0 1 0 .1 0Z|b M196 104a6 6 0 1 0 .1 0Z'],
+  read: ['Open book', /read|book|article|essay|novel|story|blog|liter/, 'b M142 64C122 50 96 50 74 58V124C96 116 122 116 142 130Z|a M142 64C162 50 188 50 210 58V124C188 116 162 116 142 130Z|l M88 74C102 70 116 71 128 77M88 90C102 86 116 87 128 93M156 77C168 71 182 70 196 74M156 93C168 87 182 86 196 90'],
+  travel: ['Route', /travel|trip|holiday|vacation|reise|urlaub|flight|countr/, 'a M56 130L108 66L160 130Z|b M108 130L156 48L212 130Z|c M156 48L141 74L151 82L158 74L167 82L171 71Z|d M40 116C70 60 104 28 150 22|c M168 20L146 12L151 23L143 33Z'],
+  food: ['Bowl', /food|cook|recipe|kitchen|baking|meal|essen|coffee/, 'c M84 84H204C204 112 184 130 144 130S84 112 84 84Z|t M120 68C112 58 128 50 120 38|t M144 68C136 58 152 50 144 38|t M168 68C160 58 176 50 168 38'],
+  health: ['Rings', /health|fit|gym|sport|run|workout|medic|body|yoga/, 't M92 126A58 58 0 1 1 204 126|u M110 126A40 40 0 1 1 186 126|t M128 126A22 22 0 0 1 168 126'],
+  money: ['Rising line', /money|financ|invest|market|econom|stock|budget|geld/, 'a M60 118L98 92L128 102L172 52L214 30V130H60Z|t M60 118L98 92L128 102L172 52L214 30|c M172 44a8 8 0 1 0 .1 0Z|b M98 85a7 7 0 1 0 .1 0Z'],
+  music: ['Sound', /music|song|guitar|piano|audio|podcast|sound/, 't M76 96V106|t M94 80V122|t M112 60V130|t M130 86V116|t M148 40V130|t M166 70V126|t M184 52V130|t M202 84V118'],
+  art: ['Brush', /art|design|draw|paint|photo|creativ|film|movie|architect/, 'w M60 112C96 60 118 140 150 90S190 40 220 62|b M176 20a16 16 0 1 0 .1 0Z|c M150 34a9 9 0 1 0 .1 0Z'],
+  nature: ['Leaves', /nature|garden|plant|animal|environment|climate|outdoor/, 'b M150 130C104 116 92 74 104 40C142 52 162 86 150 130Z|c M156 130C150 92 172 64 210 58C214 96 194 124 156 130Z|l M150 130C142 96 128 70 110 48M156 130C168 102 184 82 204 66'],
+  home: ['House', /home|house|famil|room|interior|haus|personal|private/, 'b M92 84L148 40L204 84V130H92Z|t M80 92L148 38L216 92|k M136 98H160V130H136Z|c M196 14a10 10 0 1 0 .1 0Z'],
+  circles: ['Circles', /^$/, 'a M196 62a50 50 0 1 0 -100 0a50 50 0 1 0 100 0Z|b M226 100a44 44 0 1 0 -88 0a44 44 0 1 0 88 0Z|c M140 108a20 20 0 1 0 -40 0a20 20 0 1 0 40 0Z'],
+  waves: ['Waves', /^$/, 't M50 76C80 52 104 100 134 76S186 52 216 76|u M50 98C80 74 104 122 134 98S186 74 216 98|t M50 120C80 96 104 144 134 120S186 96 216 120']
+};
+const plain = ['circles', 'waves'];
+const wallOf = g => WALLS[g.cover] ? g.cover : Object.keys(WALLS).find(k => WALLS[k][1].test(g.name.toLowerCase())) || plain[hash(g.name) % plain.length];
+function wall(name) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 214 130'); s.setAttribute('class', 'wall'); s.setAttribute('preserveAspectRatio', 'xMaxYMax slice');
+  for (const part of WALLS[name][2].split('|')) { const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('class', part[0]); p.setAttribute('d', part.slice(2)); s.append(p); }
+  return s;
+}
+
 const $ = id => document.getElementById(id);
 const act = (what, data = {}) => window.ElioHome ? ElioHome.act(JSON.stringify({ what, ...data })) : console.log('act', what, data);
 
@@ -115,7 +148,7 @@ function draw(fresh = false) {
     main.append(el('section', { className: 'block' }, el('div', { className: 'head' }, el('h2', {}, 'Groups')),
       el('div', { className: 'groups' + (group ? ' picked' : '') },
         ...state.groups.map(g => { const b = el('button', { className: 'group' + (group === g.name ? ' on' : ''), hue: g.colour, ariaPressed: String(group === g.name), on: () => { if (!held) { group = group === g.name ? null : g.name; draw(true); } } },
-          el('b', {}, g.name), el('span', {}, plural(state.items.filter(i => i.groups.includes(g.name)).length, 'item'))); b.dataset.group = g.name; return b; }),
+          wall(wallOf(g)), el('b', {}, g.name), el('span', {}, plural(state.items.filter(i => i.groups.includes(g.name)).length, 'item'))); b.dataset.group = g.name; return b; }),
         el('button', { className: 'group new', on: () => editGroup() }, el('b', {}, 'New group'), icon('group')))));
     main.querySelector('.groups').scrollLeft = strip;
     main.append(el('section', { className: 'block' },
@@ -168,22 +201,26 @@ function confirmRemove(i) {
   sheetOpen = null;
 }
 function editGroup(old = null, forUrl = null) {
+  let cover = old?.cover || '';
   let colour = old ? old.colour : COLOURS[state.groups.length % COLOURS.length];
   const f = el('input', { className: 'field', value: old ? old.name : '', placeholder: 'Name, like Study or Leisure', maxLength: 40, autocapitalize: 'sentences' });
   const ok = () => {
     const name = f.value.trim(); if (!name) return f.focus();
     if (state.groups.some(g => g.name.toLowerCase() === name.toLowerCase() && g.name !== old?.name)) return toast('You already have a group with that name');
     if (old && group === old.name) group = name;
-    act('editGroup', { old: old?.name || null, name, colour, url: forUrl }); close();
+    act('editGroup', { old: old?.name || null, name, colour, cover, url: forUrl }); close();
   };
   f.addEventListener('keydown', e => { if (e.key === 'Enter') ok(); });
-  const colours = el('div', { className: 'colours' }, ...COLOURS.map(c => el('button', { hue: c, className: c === colour ? 'on' : '', ariaLabel: c, on() { colour = c; for (const b of colours.children) b.className = b === this ? 'on' : ''; } })));
-  sheet(() => [el('h2', {}, old ? 'Edit group' : 'New group'), f, colours, el('div', { className: 'pair' }, el('button', { className: 'big', on: close }, 'Cancel'), el('button', { className: 'big main', on: ok }, 'Save'))]);
+  const colours = el('div', { className: 'colours' }, ...COLOURS.map(c => el('button', { hue: c, className: c === colour ? 'on' : '', ariaLabel: c, on() { colour = c; for (const b of colours.children) b.className = b === this ? 'on' : ''; walls.style.setProperty('--c', `var(--${c})`); } })));
+  // The first choice follows the name while it is being typed.
+  const walls = el('div', { className: 'walls', hue: colour }, ...['', ...Object.keys(WALLS)].map(k => { const b = el('button', { className: 'wallpick' + (k === cover ? ' on' : ''), ariaLabel: k ? WALLS[k][0] : 'Fits the name', on() { cover = k; for (const o of walls.children) o.classList.toggle('on', o === this); } }, wall(k || wallOf({ name: f.value })), k ? null : el('span', {}, 'Auto')); return b; }));
+  f.addEventListener('input', () => walls.firstChild.firstChild.replaceWith(wall(wallOf({ name: f.value }))));
+  sheet(() => [el('h2', {}, old ? 'Edit group' : 'New group'), f, el('h4', {}, 'Colour'), colours, el('h4', {}, 'Wallpaper'), walls, el('div', { className: 'pair' }, el('button', { className: 'big', on: close }, 'Cancel'), el('button', { className: 'big main', on: ok }, 'Save'))]);
   sheetOpen = null; if (!old) f.focus();
 }
 function groupSheet(name) {
   const g = state.groups.find(x => x.name === name); if (!g) return;
-  sheet(() => [el('h2', {}, g.name), row('Rename or change colour', 'pen', () => editGroup(g)),
+  sheet(() => [el('h2', {}, g.name), row('Change name, colour or wallpaper', 'pen', () => editGroup(g)),
     row('Delete group', 'bin', () => { act('deleteGroup', { name }); close(); }, 'The items in it stay in your library', 'danger')]);
   sheetOpen = null;
 }
@@ -201,8 +238,29 @@ function offer(url) {
     el('button', { className: 'big main', on: () => { act('open', { url }); $('search').value = ''; close(); } }, 'Open now'))]);
   sheetOpen = null;
 }
+const FACES = ['🦊', '🐼', '🦉', '🐙', '🐝', '🦋', '🐢', '🐧', '🦁', '🐸', '🐺', '🦄', '😎', '🤓', '🥳', '😴', '🤖', '👾', '👻', '🧠', '🚀', '🌙', '⚡', '🔥', '🌵', '🌻', '🍄', '🍉', '🥑', '☕', '🎧', '🎸', '🎨', '📚', '✏️', '🏔️', '🌊', '🪐', '🏍️', '🏀'];
+const face = p => el('span', { className: 'face', hue: p?.colour || 'violet' }, p ? p.emoji : icon('person'));
+/** The first whole emoji of what was typed. Letters do not count. */
+function firstEmoji(text) {
+  const parts = window.Intl?.Segmenter ? [...new Intl.Segmenter().segment(text)].map(x => x.segment) : [...text];
+  return parts.find(x => /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(x)) || null;
+}
+function avatar() {
+  let { emoji, colour } = state.profile || { emoji: FACES[0], colour: 'violet' };
+  const big = el('span', { className: 'face large', hue: colour }, emoji);
+  const show = () => { big.textContent = emoji; big.style.setProperty('--c', `var(--${colour})`); for (const b of faces.children) b.className = b.textContent === emoji ? 'on' : ''; for (const b of hues.children) b.className = b.ariaLabel === colour ? 'on' : ''; };
+  const faces = el('div', { className: 'faces' }, ...FACES.map(x => el('button', { on: () => { emoji = x; show(); } }, x)));
+  const hues = el('div', { className: 'colours' }, ...COLOURS.map(c => el('button', { hue: c, ariaLabel: c, on: () => { colour = c; show(); } })));
+  const own = el('input', { className: 'field', placeholder: 'Or type any emoji', autocomplete: 'off' });
+  own.addEventListener('input', () => { const x = firstEmoji(own.value); if (x) { emoji = x; show(); } });
+  show();
+  sheet(() => [el('h2', {}, 'Your avatar'), el('div', { className: 'stage' }, big), hues, faces, own,
+    el('div', { className: 'pair' }, el('button', { className: 'big', on: settings }, 'Cancel'), el('button', { className: 'big main', on: () => { act('avatar', { emoji, colour }); close(); } }, 'Save'))]);
+  sheetOpen = null;
+}
 function settings() {
   sheet(() => [el('h2', {}, 'Settings'),
+    el('button', { className: 'row me', on: avatar }, face(state.profile), el('span', {}, state.profile ? 'Change your avatar' : 'Choose an avatar', el('small', {}, state.account ? 'The same on all your devices' : 'Any emoji you like'))),
     el('h4', {}, 'Look'), choice({ dark: 'Dark', light: 'Light', system: 'Like device' }, state.theme, theme => act('theme', { theme })),
     state.can.sync && el('h4', {}, 'Google Drive'),
     ...(!state.can.sync ? [] : state.account
@@ -212,8 +270,20 @@ function settings() {
       : [row('Continue with Google', 'cloud', () => act('signIn'), state.sync.text || 'Keeps your library the same on all your devices')]),
     el('h4', {}, 'Backup'),
     row('Back up to a file', 'box', () => { act('backUp'); close(); }), row('Restore from a backup', 'save', () => { act('restore'); close(); }, 'Adds to your library and deletes nothing'),
-    el('p', { style: 'margin-top:18px' }, 'ELIO ' + state.version)]);
+    el('h4', {}, 'ELIO ' + state.version),
+    state.update.version ? row('Update to ' + state.update.version, 'save', () => act('update'), state.update.text || 'Your library and notes stay as they are')
+      : row('Look for a new version', 'sync', () => act('lookForUpdate'), state.update.text)]);
 }
+/** The strip above everything when a newer ELIO exists. */
+function updateStrip() {
+  const u = state.update, box = $('update');
+  box.hidden = !u.version || later === u.version;
+  if (box.hidden) return;
+  const news = (u.notes || '').split('\n').map(l => l.replace(/^[-*#\s]+/, '').trim()).filter(Boolean)[0];
+  box.replaceChildren(el('div', {}, el('b', {}, 'ELIO ' + u.version + ' is ready'), el('span', {}, u.text || news || 'Your library and notes stay as they are.')),
+    ...(u.busy ? [] : [el('button', { className: 'not', on: () => { later = u.version; updateStrip(); } }, 'Later'), el('button', { className: 'yes', on: () => act('update') }, 'Update')]));
+}
+let later = null;
 function welcome(show) {
   const w = $('welcome');
   if (show === !w.hidden) return;
@@ -233,7 +303,10 @@ const home = window.home = {
     document.documentElement.dataset.theme = state.theme === 'system' ? (state.night ? 'dark' : 'light') : state.theme;
     const dark = document.documentElement.dataset.theme === 'dark';
     $('theme').replaceChildren(icon(dark ? 'sun' : 'moon'));
-    $('account').replaceChildren(icon(state.sync.busy ? 'sync' : 'person', state.sync.busy ? 'turn' : ''), state.sync.problem ? el('span', { className: 'dot' }) : '');
+    $('account').className = 'round' + (state.profile ? ' own' + (state.sync.busy ? ' busy' : '') : '');
+    $('account').style.setProperty('--c', `var(--${state.profile?.colour || 'violet'})`);
+    updateStrip();
+    $('account').replaceChildren(state.profile ? state.profile.emoji : icon(state.sync.busy ? 'sync' : 'person', state.sync.busy ? 'turn' : ''), state.sync.problem ? el('span', { className: 'dot' }) : '');
     $('saving').hidden = !state.saving; $('saving').textContent = state.saving || '';
     welcome(state.welcome);
     if (sheetOpen) sheet(sheetOpen);

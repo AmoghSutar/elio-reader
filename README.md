@@ -4,6 +4,8 @@
 
 ELIO is an Android reading app for phones and tablets with a pen.
 
+**[Download the newest version](https://github.com/AmoghSutar/elio-reader/releases/latest)** (Android 10 or later). After that, ELIO updates itself.
+
 ## What works now
 
 - Web pages with their own fonts, layout and scroll effects, saved so they open without internet.
@@ -12,6 +14,7 @@ ELIO is an Android reading app for phones and tablets with a pen.
 - Notes stay with their paragraph when the page above them grows or shrinks.
 - A library with covers, groups, favourites, reading lists and search. Everything opens where you stopped.
 - Sync between devices through a folder on your own Google Drive. ELIO can only see files it made there.
+- A floating toolbar that docks to any edge, folds into one button and ignores a resting hand.
 - Dark and light, and a dark mode for the pages themselves. Backup to one file.
 
 Not there yet: ebooks and the Windows page.
@@ -28,6 +31,8 @@ Not there yet: ebooks and the Windows page.
 | `Docs.kt`, `assets/pdf` | Imported files. Each gets an address of its own, so it is read and written on like a web page. PDFs use [PDF.js](https://mozilla.github.io/pdf.js/). |
 | `SyncEngine.kt`, `Merge.kt`, `DeviceFiles.kt` | Sync. Knows what both sides had last time, so a deletion is not mistaken for something new. Tested with hundreds of random stories on three simulated devices. |
 | `DriveClient.kt`, `GoogleAccount.kt` | Google Drive and signing in. |
+| `ToolPalette.kt` | The floating toolbar. |
+| `Updater.kt` | Finds a newer release here, checks it and installs it. |
 | `Backup.kt` | Backup and restore. |
 | `InkModel.kt`, `InkStore.kt` | The ink format, one JSON file per page. |
 | `MainActivity.kt` | Connects the page, the ink and the toolbar. |
@@ -36,7 +41,7 @@ The stroke under the pen is drawn by Android's [Ink API](https://developer.andro
 
 ## Build
 
-Every push builds an APK under **Actions**. Locally: `./gradlew assembleDebug` (JDK 17 and the Android SDK).
+Every push builds an APK under **Actions**. A new version number on `main` becomes a release. Locally: `./gradlew assembleDebug` (JDK 17 and the Android SDK).
 
 ## Google sign-in
 

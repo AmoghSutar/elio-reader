@@ -22,7 +22,7 @@ interface Remote {
 /**
  * Makes this device and Google Drive agree.
  *
- * Small JSON parts ("groups", "meta", "ink") are merged. Large parts ("copy", "cover", "doc", "view") carry a version, and the newer one wins.
+ * Small JSON parts ("groups", "profile", "meta", "ink") are merged. Large parts ("copy", "cover", "doc", "view") carry a version, and the newer one wins.
  * What was agreed last time is remembered in [state], which is how a deletion is told apart from an addition elsewhere.
  */
 class SyncEngine(private val device: DeviceFiles, private val remote: Remote, private val state: File) {
@@ -47,7 +47,7 @@ class SyncEngine(private val device: DeviceFiles, private val remote: Remote, pr
             val files = remote.list().groupBy { it.key to it.part }.mapValues { (_, same) -> same.sortedWith(compareBy({ it.created }, { it.id })) }
             fun at(key: String, part: String) = files[key to part].orEmpty()
 
-            small(DeviceFiles.ALL, "groups", at(DeviceFiles.ALL, "groups"))
+            for (part in listOf("groups", "profile")) small(DeviceFiles.ALL, part, at(DeviceFiles.ALL, part))
             val keys = (device.keys() + files.keys.filter { it.second == "meta" }.map { it.first }).distinct()
             for (key in keys) {
                 if (stop()) return

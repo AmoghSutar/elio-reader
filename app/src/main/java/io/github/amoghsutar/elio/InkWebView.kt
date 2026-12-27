@@ -50,6 +50,10 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         fun onTap(note: Note?, pageX: Float, pageY: Float)
         fun onNoteMoved(note: Note, byX: Float, byY: Float)
         fun onScrolled()
+        /** The pen went down on the page, or lifted. */
+        fun onPen(down: Boolean)
+        /** One finger moves the page [up], towards its end, or back down. */
+        fun onFingerMoved(up: Boolean)
     }
 
     var listener: Listener? = null
@@ -102,11 +106,18 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
     private var ignoreTouchUntilUp = false
     private var drag: Drag? = null
     private var fingerDown: Pair<Float, Float>? = null
+    /** Where one finger last changed direction, or null. */
+    private var fingerY: Float? = null
+    private val far = 28 * resources.displayMetrics.density
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val layouts = HashMap<Note, StaticLayout>()
     private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { blendMode = BlendMode.MULTIPLY }
 
-    init { wetInk.addFinishedStrokesListener(this) }
+    init {
+        wetInk.addFinishedStrokesListener(this)
+        // Android would otherwise offer to turn pen strokes near a text field of the page into typed letters.
+        if (android.os.Build.VERSION.SDK_INT >= 33) isAutoHandwritingEnabled = false
+    }
 
     /** Screen pixels per page unit: screen density times the current zoom. */
     @Suppress("DEPRECATION")
@@ -136,10 +147,12 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
                     return true
                 }
                 fingerDown = event.x to event.y
+                fingerY = event.y
                 if (isPen && tool != Tool.HAND) { startPen(event, index); return true }
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 fingerDown = null
+                fingerY = null
                 if (drag != null) return true
                 if (live == null && isPen && tool != Tool.HAND && !tool.placesNotes) {
                     // The pen lands while a finger or palm is already down: drop that gesture.
@@ -153,6 +166,7 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
                 live?.let { movePen(it, event); return true }
                 drag?.let { moveNote(it, event); return true }
                 fingerDown?.let { (x, y) -> if (hypot(event.x - x, event.y - y) > slop) fingerDown = null }
+                fingerY?.let { if (kotlin.math.abs(event.y - it) > far) { listener?.onFingerMoved(up = event.y < it); fingerY = event.y } }
             }
             MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
                 live?.let {
@@ -201,6 +215,8 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
     private fun startPen(event: MotionEvent, index: Int) {
         cancelPageTouch(event)   // also stops a page that is still gliding
         requestUnbufferedDispatch(event)
+        fingerY = null
+        listener?.onPen(true)
         val pointerId = event.getPointerId(index)
         val buttonHeld = event.buttonState and
             (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY) != 0 || event.actionMasked == 211
@@ -239,12 +255,14 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
 
     private fun endPen(pen: Live, event: MotionEvent) {
         live = null
+        listener?.onPen(false)
         if (pen.id != null) penCounts[1]++
         if (pen.id != null) wetInk.finishStroke(event, pen.pointerId, pen.id) else listener?.onEraseEnd()
     }
 
     private fun cancelPen(pen: Live, event: MotionEvent) {
         live = null
+        listener?.onPen(false)
         if (pen.id != null) {
             wetInk.cancelStroke(pen.id, event)
             origins.remove(pen.id)

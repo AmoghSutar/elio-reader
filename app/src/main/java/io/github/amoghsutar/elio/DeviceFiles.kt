@@ -43,6 +43,7 @@ class DeviceFiles(private val library: Library, private val ink: InkStore, priva
     fun read(key: String, part: String): String? = owned {
         when (part) {
             "groups" -> groupsJson(library.groups)
+            "profile" -> profile?.toString()
             "meta" -> page(key)?.let { entry(it).toString() }
                 ?: library.removed.entries.find { InkStore.nameFor(it.key) == key }?.let { Merge.tombstone(it.key, it.value).toString() }
             else -> page(key)?.let { p -> (openDocument()?.takeIf { it.url == p.url } ?: ink.load(p.url))?.toJson() }
@@ -54,6 +55,7 @@ class DeviceFiles(private val library: Library, private val ink: InkStore, priva
     /** The same content always gives the same text, whichever device wrote it. */
     fun canonical(part: String, text: String): String = when (part) {
         "groups" -> groupsJson(groupsFrom(text))
+        "profile" -> profileFrom(text).toString()
         "meta" -> JSONObject(text).let { if (it.has("removedAt")) Merge.tombstone(it.getString("url"), it.getLong("removedAt")) else entry(pageFrom(it), it.optJSONObject("doc")) }.toString()
         else -> InkDocument.fromJson(text).toJson()
     }
@@ -66,6 +68,10 @@ class DeviceFiles(private val library: Library, private val ink: InkStore, priva
                 library.groups.clear()
                 library.groups += merged
                 saveLibrary()
+            }
+            "profile" -> {
+                val other = profileFrom(theirs)
+                profile = profile?.let { Merge.profile(it, other) } ?: other
             }
             "meta" -> {
                 val mine = read(key, part)?.let(::JSONObject)
@@ -117,8 +123,19 @@ class DeviceFiles(private val library: Library, private val ink: InkStore, priva
             .put("changedAt", p.changedAt).put("notedAt", p.notedAt)
             .put("doc", info?.let { JSONObject().put("name", it.optString("name")).put("mime", it.optString("mime")).put("kind", it.optString("kind")).put("size", it.optLong("size")) })
 
-    private fun groupsJson(groups: List<Group>) = JSONArray().also { a -> groups.forEach { a.put(JSONObject().put("name", it.name).put("colour", it.colour)) } }.toString()
-    private fun groupsFrom(text: String) = JSONArray(text).let { a -> List(a.length()) { a.getJSONObject(it).run { Group(getString("name"), getString("colour")) } } }
+    private fun groupsJson(groups: List<Group>) = JSONArray().also { a -> groups.forEach { a.put(it.toJson()) } }.toString()
+    private fun groupsFrom(text: String) = JSONArray(text).let { a -> List(a.length()) { Group.fromJson(a.getJSONObject(it)) } }
+
+    /** The reader's avatar: an emoji on a colour. Null until one is chosen. Belongs to the main thread, like the library. */
+    var profile: JSONObject? = runCatching { profileFrom(File(root, "profile.json").readText()) }.getOrNull()
+        set(value) {
+            field = value
+            File(root, "profile.json").writeText(value.toString())
+        }
+
+    private fun profileFrom(text: String) = JSONObject(text).let { o ->
+        JSONObject().put("emoji", o.getString("emoji")).put("colour", o.getString("colour")).put("at", o.getLong("at"))
+    }
 
     // ---- large parts ----
 
