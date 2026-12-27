@@ -33,6 +33,8 @@ jobs:
           echo "ELIO_KEY_FILE=$RUNNER_TEMP/elio.p12" >> "$GITHUB_ENV"
           echo "ELIO_KEY_PASSWORD=$password" >> "$GITHUB_ENV"
           echo "KIND=permanent-key" >> "$GITHUB_ENV"
+      - name: The computer version has the app's current files
+        run: tools/web.sh && git diff --exit-code --stat docs/app/shared && test -z "$(git status --porcelain docs/app/shared)"
       - run: ./gradlew testDebugUnitTest lintDebug assembleRelease --stacktrace
       - name: Name it after its version
         run: |

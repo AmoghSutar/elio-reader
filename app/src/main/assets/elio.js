@@ -2,7 +2,7 @@
 // 1. Locks the layout width, so lines wrap the same way each time.
 // 2. Finds the text block nearest to a stroke, and says where that block is now.
 (function () {
-  if (window !== window.top || window.__elio) return;
+  if (window !== window.top && !window.__elioFrame || window.__elio) return;     // the computer version shows a page in a frame
   const WIDTH = __WIDTH__, SCALE = __SCALE__;
   const wanted = `width=${WIDTH}, initial-scale=${SCALE}, minimum-scale=0.1, maximum-scale=6, user-scalable=yes`;
 
