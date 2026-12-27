@@ -432,6 +432,8 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
 
     /** For the sync: runs [work] on the main thread, but never in the middle of a stroke or while a note is being typed. */
     private fun whenIdle(work: () -> Unit) {
+        // Already on the main thread, inside an earlier step. Waiting for it here would freeze the app.
+        if (Looper.myLooper() == Looper.getMainLooper()) return work()
         val task = FutureTask { disk.submit {}.get(); work() }
         fun attempt() {
             if (isDestroyed) task.cancel(false)
