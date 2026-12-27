@@ -87,7 +87,7 @@ class SyncTest {
         a.sync(); b.sync()
         assertEquals(a.view(), b.view())
         assertEquals("page body", File(b.root, "pages/${InkStore.nameFor(u)}/f1").readText())
-        assertEquals("P", b.marks(u)[0].anchor!!.text)
+        assertEquals("P", b.marks(u).single { it is Note }.anchor!!.text)
         // Nothing changed, so nothing may be uploaded any more.
         val before = drive.writes
         repeat(3) { a.sync(); b.sync() }
