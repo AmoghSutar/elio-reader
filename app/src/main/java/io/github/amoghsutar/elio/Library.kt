@@ -8,9 +8,14 @@ import java.nio.file.StandardCopyOption
 
 enum class Status { TO_READ, READING, FINISHED }
 
-data class Group(val name: String, val colour: String) {
+/** [cover] is the wallpaper chosen in the home screen, or empty to pick one from the name. */
+data class Group(val name: String, val colour: String, val cover: String = "") {
+    /** The cover is left out when empty, which is also what older versions write. */
+    fun toJson(): JSONObject = JSONObject().put("name", name).put("colour", colour).apply { if (cover.isNotEmpty()) put("cover", cover) }
+
     companion object {
         val COLOURS = listOf("lime", "violet", "coral", "sky", "pink", "amber")
+        fun fromJson(o: JSONObject) = Group(o.getString("name"), o.getString("colour"), o.optString("cover"))
     }
 }
 
@@ -118,10 +123,10 @@ class Library(private val file: File, private val copies: File) {
         return target
     }
 
-    /** Creates a group, or changes the name or colour of [old]. */
-    fun editGroup(old: String?, name: String, colour: String, now: Long) {
+    /** Creates a group, or changes the look or name of [old]. */
+    fun editGroup(old: String?, name: String, colour: String, now: Long, cover: String = "") {
         val at = groups.indexOfFirst { it.name == (old ?: name) }
-        if (at < 0) groups += Group(name, colour) else groups[at] = Group(name, colour)
+        if (at < 0) groups += Group(name, colour, cover) else groups[at] = Group(name, colour, cover)
         if (old != null && old != name) for (p in pages) if (p.groups.remove(old)) { p.groups += name; p.changedAt = now }
     }
 
@@ -157,7 +162,7 @@ class Library(private val file: File, private val copies: File) {
     }
 
     fun toJson(): String = JSONObject().put("format", 1)
-        .put("groups", JSONArray().also { all -> groups.forEach { all.put(JSONObject().put("name", it.name).put("colour", it.colour)) } })
+        .put("groups", JSONArray().also { all -> groups.forEach { all.put(it.toJson()) } })
         .put("removed", JSONObject(removed.toMap()))
         .put("pages", JSONArray().also { all -> pages.forEach { all.put(it.toJson()) } }).toString()
 
@@ -167,7 +172,7 @@ class Library(private val file: File, private val copies: File) {
         val list = o.getJSONArray("pages")
         val read = List(list.length()) { Page.fromJson(list.getJSONObject(it)) }
         val saved = o.optJSONArray("groups")
-        val named = if (saved != null) List(saved.length()) { saved.getJSONObject(it).run { Group(getString("name"), getString("colour")) } }
+        val named = if (saved != null) List(saved.length()) { Group.fromJson(saved.getJSONObject(it)) }
             else starters(o.strings("categories"))
         pages.clear()
         pages += read

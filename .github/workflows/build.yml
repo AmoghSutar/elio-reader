@@ -34,10 +34,17 @@ jobs:
           echo "ELIO_KEY_PASSWORD=$password" >> "$GITHUB_ENV"
           echo "KIND=permanent-key" >> "$GITHUB_ENV"
       - run: ./gradlew testDebugUnitTest lintDebug assembleRelease --stacktrace
-      - run: cp app/build/outputs/apk/release/app-release.apk ELIO-0.6.0.apk
-      - run: $(ls -d $ANDROID_HOME/build-tools/* | tail -1)/apksigner verify --print-certs ELIO-0.6.0.apk
+      - name: Name it after its version
+        run: |
+          version=$(sed -n 's/.*versionName = .*"\([0-9.]*\)".*/\1/p' app/build.gradle.kts)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          cp app/build/outputs/apk/release/app-release.apk "ELIO-$version.apk"
+      - run: $(ls -d $ANDROID_HOME/build-tools/* | tail -1)/apksigner verify --print-certs "ELIO-$VERSION.apk"
       - uses: actions/upload-artifact@v4
-        with: { name: "ELIO-0.6.0-${{ env.KIND }}", path: ELIO-0.6.0.apk, overwrite: true }
+        with: { name: "ELIO-${{ env.VERSION }}-${{ env.KIND }}", path: "ELIO-*.apk", overwrite: true }
+    outputs:
+      version: ${{ env.VERSION }}
+      kind: ${{ env.KIND }}
   emulator:
     runs-on: ubuntu-latest
     permissions: { contents: write }
@@ -52,7 +59,11 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - run: ./gradlew assembleDebug assembleDebugAndroidTest
+      # The second one only differs in its version. The update test installs it.
+      - run: |
+          ./gradlew assembleDebug -PelioCode=999 -PelioName=9.9.9
+          cp app/build/outputs/apk/debug/app-debug.apk next.apk
+          ./gradlew assembleDebug assembleDebugAndroidTest
       - run: which convert || (sudo apt-get update -q && sudo apt-get install -qy imagemagick)
       - uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -76,3 +87,22 @@ jobs:
           git config user.name github-actions && git config user.email github-actions@users.noreply.github.com
           git add . && git commit -qm "Screenshots of ${GITHUB_SHA::7}"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" test-screenshots
+  # A new version on main becomes a public download. ELIO's update button looks here.
+  release:
+    needs: [apk, emulator]
+    if: github.ref == 'refs/heads/main' && needs.apk.outputs.kind == 'permanent-key'
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v${{ needs.apk.outputs.version }}
+      VERSION: ${{ needs.apk.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: "ELIO-${{ needs.apk.outputs.version }}-permanent-key" }
+      - run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then echo "$TAG is already out"; exit 0; fi
+          awk -v v="## $VERSION" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > news.md
+          test -s news.md
+          gh release create "$TAG" "ELIO-$VERSION.apk" --title "ELIO $VERSION" --notes-file news.md --target "$GITHUB_SHA" --latest

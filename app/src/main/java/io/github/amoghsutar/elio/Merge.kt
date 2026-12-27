@@ -64,6 +64,13 @@ object Merge {
             .put("changedAt", maxOf(a, b))
     }
 
+    /** The avatar. The latest choice wins. */
+    fun profile(mine: JSONObject, theirs: JSONObject): JSONObject {
+        val a = mine.optLong("at")
+        val b = theirs.optLong("at")
+        return if (a != b) (if (a > b) mine else theirs) else if (mine.toString() >= theirs.toString()) mine else theirs
+    }
+
     fun tombstone(url: String, at: Long): JSONObject = JSONObject().put("url", url).put("removedAt", at)
 
     fun groups(base: List<Group>?, mine: List<Group>, theirs: List<Group>): List<Group> {
@@ -74,7 +81,7 @@ object Merge {
             val x = a[name]
             val y = b[name]
             if (x == null) y!! else if (y == null || x == y) x
-            else if (x == old?.get(name)) y else if (y == old?.get(name)) x else minOf(x, y, compareBy { it.colour })
+            else if (x == old?.get(name)) y else if (y == old?.get(name)) x else minOf(x, y, compareBy({ it.colour }, { it.cover }))
         }
     }
 }

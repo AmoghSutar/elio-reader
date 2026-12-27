@@ -9,5 +9,5 @@ body { width: 900px; overflow-x: hidden; }
 .text span, .text br { position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0 0; }
 .text span.markedContent { top: 0; height: 0; }
 .text ::selection { background: rgb(139 108 255 / .35); }
-#where { position: fixed; left: 16px; bottom: 16px; z-index: 9; padding: 8px 16px; border: 0; border-radius: 20px; background: rgb(18 18 20 / .82); color: #fff; font: 600 17px sans-serif; }
+#where { position: fixed; left: 16px; top: 16px; z-index: 9; padding: 8px 16px; border: 0; border-radius: 20px; background: rgb(18 18 20 / .82); color: #fff; font: 600 17px sans-serif; }
 #message { padding: 120px 60px; font: 24px/1.5 sans-serif; text-align: center; color: #333; }

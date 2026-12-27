@@ -70,7 +70,8 @@ class SyncTest {
             listOf(p.url, p.title, p.favourite, p.status, p.groups.sorted(), p.progress, p.place, p.opened, p.notes, p.savedAt, p.coverAt,
                 marks(p.url).map(InkDocument::identity).sorted(), ink.load(p.url)?.layoutWidth,
                 File(root, "pages/${p.key}/f1").takeIf { it.exists() }?.readText()).toString()
-        } + library.groups.sortedBy { it.name }
+        } + library.groups.sortedBy { it.name } + files.profile
+        fun avatar(emoji: String, now: Long) { files.profile = JSONObject().put("emoji", emoji).put("colour", "sky").put("at", now) }
     }
 
     private val u = "https://x.org/"
@@ -82,12 +83,17 @@ class SyncTest {
         a.page(u, 5) { title = "X"; favourite = true; groups += "Study"; progress = .42; place = "{\"y\":3}"; opened = 6 }
         a.write(u, 7) { it += note("hello", Anchor("P", 0, 1f, 2f)); it += InkStroke(-2, 22f, listOf(InkPoint(.1f, .2f, .3f, 4)), highlighter = true) }
         a.copy(u, "page body", 9)
-        a.library.editGroup(null, "Robots", "sky", 5)
+        a.library.editGroup(null, "Robots", "sky", 5, cover = "tech")
+        a.avatar("🦊", 5)
         File(a.root, "covers").mkdirs(); File(a.root, "covers/${InkStore.nameFor(u)}.jpg").writeText("jpg"); a.library.find(u)!!.coverAt = 11
         a.sync(); b.sync()
         assertEquals(a.view(), b.view())
         assertEquals("page body", File(b.root, "pages/${InkStore.nameFor(u)}/f1").readText())
         assertEquals("P", b.marks(u).single { it is Note }.anchor!!.text)
+        assertEquals("tech", b.library.groups.single { it.name == "Robots" }.cover)
+        assertEquals("🦊", b.files.profile!!.getString("emoji"))
+        b.avatar("🤖", 9); b.sync(); a.sync()
+        assertEquals("the latest avatar wins", "🤖", a.files.profile!!.getString("emoji"))
         // Nothing changed, so nothing may be uploaded any more.
         val before = drive.writes
         repeat(3) { a.sync(); b.sync() }
@@ -174,13 +180,15 @@ class SyncTest {
             repeat(60) { step ->
                 now++
                 val d = devices.random(random); val url = urls.random(random); val p = d.library.find(url)
-                when (random.nextInt(9)) {
+                when (random.nextInt(11)) {
                     0 -> d.page(url, now) { title = "t$step" }
                     1 -> p?.apply { favourite = !favourite; changedAt = now }
                     2 -> p?.apply { groups += listOf("A", "B", "C").random(random); changedAt = now }
                     3, 4 -> if (p != null) { val t = "$seed-$step"; written += "$url $t"; d.write(url, now, if (d === devices[0]) 400 else 800) { it += note(t) } }
                     5 -> if (p != null && d.marks(url).isNotEmpty()) d.write(url, now) { m -> erased += "$url " + (m.removeAt(random.nextInt(m.size)) as Note).text }
                     6 -> if (p != null && random.nextInt(3) == 0) { d.library.remove(p, now); d.ink.delete(url); removed += url }
+                    7 -> d.avatar("e$step", now)
+                    8 -> d.library.editGroup(null, listOf("A", "B", "C").random(random), "sky", now, listOf("", "code", "art").random(random))
                     else -> {
                         if (random.nextInt(4) == 0) drive.failAfter = drive.writes + random.nextInt(3)
                         runCatching { d.sync() }
@@ -272,5 +280,17 @@ class SyncTest {
         assertEquals(listOf("copy"), drive.list().map { it.part })
         assertTrue("the temporary Google file is deleted: $seen", seen.any { it.startsWith("DELETE") })
         server.close()
+    }
+
+    @Test fun releasesAreReadAndCompared() {
+        assertTrue(Release.isNewer("0.10.0", "0.9.1"))
+        assertTrue(Release.isNewer("1.0", "0.9.9"))
+        assertFalse(Release.isNewer("0.7.0", "0.7.0"))
+        assertFalse(Release.isNewer("0.6.9", "0.7"))
+        val r = Release.from("""{"tag_name":"v0.8.0","body":"- Ebooks","assets":[{"name":"notes.txt","browser_download_url":"x"},
+            {"name":"ELIO-0.8.0.apk","browser_download_url":"https://h/e.apk","size":7,"digest":"sha256:ab"}]}""")!!
+        assertEquals(listOf("0.8.0", "- Ebooks", "https://h/e.apk", 7L, "ab"), listOf(r.version, r.notes, r.url, r.size, r.sha256))
+        assertNull("nothing to install", Release.from("""{"tag_name":"v0.8.0","assets":[]}"""))
+        assertNull("not finished", Release.from("""{"tag_name":"v0.8.0","draft":true,"assets":[{"name":"a.apk","browser_download_url":"x"}]}"""))
     }
 }

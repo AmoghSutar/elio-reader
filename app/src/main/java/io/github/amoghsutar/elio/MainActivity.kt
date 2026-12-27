@@ -1,7 +1,9 @@
 package io.github.amoghsutar.elio
 
 import android.app.AlertDialog
+import android.animation.ValueAnimator
 import android.app.UiModeManager
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -14,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.format.DateFormat
 import android.text.format.Formatter
 import android.text.InputType
@@ -24,7 +27,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowManager
-import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -65,7 +67,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
 
     lateinit var web: InkWebView
         private set
-    private lateinit var address: EditText
+    private val palette get() = findViewById<ToolPalette>(R.id.palette)
     private lateinit var store: InkStore
     private val main = Handler(Looper.getMainLooper())
     /** Everything that touches files runs here, in order. */
@@ -129,7 +131,6 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             WindowInsetsCompat.CONSUMED
         }
         store = InkStore(File(filesDir, "ink"))
-        address = findViewById(R.id.address)
         covers = Covers(File(filesDir, "covers"))
         docs = Docs(applicationContext, File(filesDir, "docs"))
         pageContext = ContextThemeWrapper(this, R.style.Theme_Elio_Page).apply {
@@ -152,6 +153,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         onBackPressedDispatcher.addCallback(this) {
             when {
                 inLibrary -> home.back { if (!it) moveTaskToBack(true) }
+                findViewById<View>(R.id.panel).visibility == View.VISIBLE -> showNotes(false)
                 web.canGoBack() -> web.goBack()
                 else -> showLibrary()
             }
@@ -167,6 +169,8 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             saveNext()
         }
         addMissingCovers()
+        Updater.onStopped = { why -> main.post { updateStopped(why) } }
+        tellAboutUpdate()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -183,6 +187,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     override fun onStart() {
         super.onStart()
         syncSoon(1500)
+        lookForUpdate(asked = false)
     }
 
     override fun onStop() {
@@ -275,13 +280,14 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             items.put(HomeScreen.item(p, waiting?.let(::getString), sizeOf(p), if (p.kind == "web") p.savedAt > 0 else missing == null))
         }
         val groups = JSONArray()
-        for (g in library.groups) groups.put(JSONObject().put("name", g.name).put("colour", g.colour))
+        for (g in library.groups) groups.put(g.toJson())
         home.show(JSONObject().put("items", items).put("groups", groups)
             .put("theme", theme).put("night", resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
             .put("saving", savingText ?: importing).put("welcome", !settings.getBoolean(WELCOMED, false))
             .put("account", email?.let { JSONObject().put("email", it).put("space", settings.getString(SPACE, null)) })
             .put("sync", JSONObject().put("busy", syncBusy).put("problem", syncProblem).put("text", syncText))
-            .put("version", packageManager.getPackageInfo(packageName, 0).versionName)
+            .put("version", version).put("profile", deviceFiles.profile)
+            .put("update", JSONObject().put("version", update?.version).put("notes", update?.notes).put("busy", updateBusy).put("text", updateText))
             .put("can", JSONObject().put("sync", true).put("import", true).put("office", true)))
     }
 
@@ -309,7 +315,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             "group" -> change { message.getString("name").let { if (!groups.remove(it)) groups += it } }
             "editGroup" -> {
                 val name = message.getString("name")
-                library.editGroup(if (message.isNull("old")) null else message.getString("old"), name, message.getString("colour"), now)
+                library.editGroup(if (message.isNull("old")) null else message.getString("old"), name, message.getString("colour"), now, message.optString("cover"))
                 if (page != null) change { groups += name } else libraryChanged()
             }
             "deleteGroup" -> { library.deleteGroup(message.getString("name"), now); libraryChanged() }
@@ -324,10 +330,88 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             "skipWelcome" -> { settings.edit().putBoolean(WELCOMED, true).apply(); refreshHome() }
             "signIn" -> google.signIn({ googleScreen.launch(IntentSenderRequest.Builder(it).build()) }, ::signedIn)
             "signOut" -> signOut()
+            "avatar" -> {
+                deviceFiles.profile = JSONObject().put("emoji", message.getString("emoji")).put("colour", message.getString("colour")).put("at", now)
+                refreshHome()
+                syncSoon()
+            }
+            "lookForUpdate" -> lookForUpdate(asked = true)
+            "update" -> installUpdate()
             "sync" -> syncNow()
             "backUp" -> createBackup.launch("ELIO backup ${java.time.LocalDate.now()}.zip")
             "restore" -> openBackup.launch(arrayOf("application/zip", "application/octet-stream"))
         }
+    }
+
+    // ---- updates ----
+
+    private val version get() = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+    private var update: Release? = null
+    private var updateBusy = false
+    private var updateText: String? = null
+    private val allowUpdates = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (packageManager.canRequestPackageInstalls()) installUpdate()
+    }
+
+    private fun newer(json: String?) = json?.let { runCatching { Release.from(it) }.getOrNull() }?.takeIf { Release.isNewer(it.version, version) }
+
+    /** Looks by itself a few times a day, or right away when [asked]. */
+    private fun lookForUpdate(asked: Boolean) {
+        if (updateBusy) return
+        if (update == null) update = newer(settings.getString(UPDATE, null))
+        if (!asked && System.currentTimeMillis() - settings.getLong(UPDATE_CHECKED, 0) < 3 * 3_600_000L) return
+        if (asked) { updateText = getString(R.string.update_checking); refreshHome() }
+        thread(isDaemon = true) {
+            val answer = runCatching { Updater(applicationContext).latestJson() }
+            main.post {
+                if (isDestroyed || updateBusy) return@post
+                answer.onSuccess {
+                    settings.edit().putString(UPDATE, it).putLong(UPDATE_CHECKED, System.currentTimeMillis()).apply()
+                    update = newer(it)
+                    updateText = if (update == null && asked) getString(R.string.update_none) else null
+                }.onFailure { updateText = if (asked) getString(R.string.update_offline) else null }
+                if (inLibrary) refreshHome()
+            }
+        }
+    }
+
+    private fun installUpdate() {
+        val release = update ?: return
+        if (updateBusy) return
+        if (!packageManager.canRequestPackageInstalls()) {
+            Toast.makeText(this, R.string.update_allow, Toast.LENGTH_LONG).show()
+            allowUpdates.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            return
+        }
+        fun say(text: String) { updateText = text; if (inLibrary) refreshHome() }
+        updateBusy = true
+        say(getString(R.string.update_loading, 0))
+        thread {
+            val updater = Updater(applicationContext)
+            val result = runCatching {
+                val file = updater.download(release) { percent -> main.post { if (!isDestroyed && updateBusy) say(getString(R.string.update_loading, percent)) } }
+                main.post { say(getString(R.string.update_installing)) }
+                disk.submit {}.get()        // every note is on disk before Android closes the app
+                updater.install(file)
+            }
+            main.post { result.onFailure { updateStopped(it.message.orEmpty()) } }
+        }
+    }
+
+    private fun updateStopped(why: String?) {
+        if (isDestroyed) return
+        updateBusy = false
+        updateText = if (why == null) getString(R.string.update_stopped) else getString(R.string.update_failed, why)
+        toast(updateText!!)
+        if (inLibrary) refreshHome()
+    }
+
+    /** The first start after an update says so. */
+    private fun tellAboutUpdate() {
+        val before = settings.getString(SEEN_VERSION, null)
+        if (before == version) return
+        settings.edit().putString(SEEN_VERSION, version).apply()
+        if (before != null) home.toast(getString(R.string.updated, version))
     }
 
     // ---- Google Drive ----
@@ -688,6 +772,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     }
 
     private fun named(url: String?, title: String?) {
+        if (url != null && InkStore.pageKey(url) == key) main.post { showTitle() }
         val page = url?.let(library::find) ?: return
         if (page.renamed || page.kind != "web" && page.kind != "html" || title.isNullOrBlank() || title == page.title || title.startsWith("http") || url.contains(title)) return
         page.title = title
@@ -729,12 +814,13 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
 
     private fun showInkFor(url: String) {
         if (!url.startsWith("http")) return
-        address.setText(if (Docs.isDoc(url)) library.find(url)?.name ?: "" else url)
         findViewById<View>(R.id.keep).visibility = if (Docs.isDoc(url)) View.GONE else View.VISIBLE
         pageTops = null
         val newKey = InkStore.pageKey(url)
         if (newKey == key) return
         key = newKey
+        showTitle()
+        showBar(true)
         history.clear()
         erasing.clear()
         val page = library.find(newKey)
@@ -794,6 +880,9 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             if (document === doc) save()
         }
     }
+
+    override fun onPen(down: Boolean) = palette.penIsDown(down)
+    override fun onFingerMoved(up: Boolean) = showBar(!up)
 
     override fun onStrokeDrawn(stroke: InkStroke) = apply(emptyList(), listOf(stroke))
 
@@ -974,6 +1063,11 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             val coloured = marker || web.tool == Tool.PEN || web.tool == Tool.TEXT
             val sized = marker || web.tool == Tool.PEN
             tools.forEach { (id, tool) -> findViewById<View>(id).isSelected = web.tool == tool }
+            val chosen = findViewById<ImageButton>(tools.entries.first { it.value == web.tool }.key).drawable.constantState!!.newDrawable(resources).mutate()
+            findViewById<ImageButton>(R.id.current).apply {
+                isSelected = true
+                setImageDrawable(chosen)
+            }
             swatches.forEachIndexed { i, id ->
                 val c = (if (marker) HIGHLIGHTER_COLOURS else PEN_COLOURS)[i]
                 findViewById<ImageButton>(id).apply {
@@ -1006,27 +1100,97 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
 
         findViewById<View>(R.id.undo).setOnClickListener { step(back = true) }
         findViewById<View>(R.id.redo).setOnClickListener { step(back = false) }
-        findViewById<View>(R.id.notes).setOnClickListener {
-            val panel = findViewById<View>(R.id.panel)
-            val open = panel.visibility != View.VISIBLE
-            panel.visibility = if (open) View.VISIBLE else View.GONE
-            it.isSelected = open
-        }
+        findViewById<View>(R.id.notes).setOnClickListener { showNotes(!it.isSelected) }
+        findViewById<View>(R.id.close_notes).setOnClickListener { showNotes(false) }
+        fun rememberPalette() = settings.edit().putString(PALETTE_EDGE, palette.edge.name).putFloat(PALETTE_ALONG, palette.along).putBoolean(PALETTE_FOLDED, palette.folded).apply()
+        palette.topInset = barHeight
+        palette.restore(ToolPalette.Edge.entries.find { it.name == settings.getString(PALETTE_EDGE, null) } ?: ToolPalette.Edge.BOTTOM,
+            settings.getFloat(PALETTE_ALONG, .5f), settings.getBoolean(PALETTE_FOLDED, false))
+        palette.onChanged = ::rememberPalette
+        findViewById<View>(R.id.fold).setOnClickListener { palette.folded = true; rememberPalette() }
+        findViewById<View>(R.id.current).setOnClickListener { palette.folded = false; rememberPalette() }
         val night = findViewById<View>(R.id.night)
         fun showNight() { web.night = settings.getBoolean(NIGHT_PAGES, false); night.isSelected = web.night }
         night.setOnClickListener { settings.edit().putBoolean(NIGHT_PAGES, !web.night).apply(); showNight() }
         showNight()
         findViewById<View>(R.id.home).setOnClickListener { showLibrary() }
         findViewById<View>(R.id.keep).setOnClickListener { keepOpenPage() }
-        findViewById<View>(R.id.open).setOnClickListener { openTyped() }
-        address.setOnEditorActionListener { _, _, _ -> openTyped(); true }
+        findViewById<View>(R.id.title_box).setOnClickListener { editLink() }
     }
 
-    private fun openTyped() {
-        val url = InkStore.toAddress(address.text.toString()) ?: return toast(getString(R.string.bad_address))
-        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(address.windowToken, 0)
-        address.clearFocus()
-        open(url)
+    private fun showNotes(open: Boolean) {
+        findViewById<View>(R.id.notes).isSelected = open
+        findViewById<View>(R.id.panel).apply {
+            (layoutParams as FrameLayout.LayoutParams).gravity = if (palette.edge == ToolPalette.Edge.RIGHT) Gravity.START else Gravity.END
+            visibility = if (open) View.VISIBLE else View.GONE
+            requestLayout()
+        }
+    }
+
+    // ---- the bar with the title ----
+
+    private val barHeight get() = ToolPalette.BAR_DP * resources.displayMetrics.density
+    private var barShown = true
+    private var barMove: ValueAnimator? = null
+
+    /** Slides the bar away and the page up after it. The page keeps its size, so nothing on it moves. */
+    private fun showBar(show: Boolean) {
+        if (show == barShown || !show && web.isWriting) return
+        barShown = show
+        barMove?.cancel()
+        val bar = findViewById<View>(R.id.bar)
+        barMove = ValueAnimator.ofFloat(bar.translationY, if (show) 0f else -barHeight).apply {
+            duration = 180
+            addUpdateListener {
+                val at = it.animatedValue as Float
+                bar.translationY = at
+                findViewById<View>(R.id.page).translationY = barHeight + at
+                palette.topInset = barHeight + at
+            }
+            start()
+        }
+    }
+
+    private fun showTitle() {
+        val url = key ?: return
+        val doc = Docs.isDoc(url)
+        val page = library.find(url)
+        findViewById<TextView>(R.id.title).text = page?.name ?: web.title?.takeIf { it.isNotBlank() && !it.startsWith("http") } ?: Uri.parse(url).host
+        findViewById<TextView>(R.id.site).apply {
+            text = Uri.parse(url).host?.removePrefix("www.")
+            visibility = if (doc) View.GONE else View.VISIBLE
+        }
+        findViewById<View>(R.id.title_box).apply {
+            isClickable = !doc
+            contentDescription = if (doc) null else getString(R.string.change_link)
+        }
+    }
+
+    /** The web address can only be changed here, in a window of its own. */
+    private fun editLink() {
+        val url = key ?: return
+        if (Docs.isDoc(url) || editor?.isShowing == true) return
+        val input = EditText(this).apply {
+            id = R.id.link_input
+            setText(url)
+            isSingleLine = true
+            setSelectAllOnFocus(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val margin = (20 * resources.displayMetrics.density).roundToInt()
+        editor = AlertDialog.Builder(this)
+            .setTitle(R.string.link_title)
+            .setView(FrameLayout(this).apply { setPadding(margin, margin / 2, margin, 0); addView(input) })
+            .setNegativeButton(R.string.cancel, null)
+            .setNeutralButton(R.string.copy_link) { _, _ ->
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(url, url))
+                if (Build.VERSION.SDK_INT < 33) toast(getString(R.string.link_copied))      // newer Android says so itself
+            }
+            .setPositiveButton(R.string.open) { _, _ ->
+                val to = InkStore.toAddress(input.text.toString())
+                if (to == null) toast(getString(R.string.bad_address)) else open(to)
+            }
+            .show()
     }
 
     private fun toast(message: String) =
@@ -1040,6 +1204,12 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         private const val WELCOMED = "welcomed_google"
         private const val ACCOUNT = "account"
         private const val SPACE = "space"
+        private const val UPDATE = "update_answer"
+        private const val UPDATE_CHECKED = "update_checked"
+        private const val SEEN_VERSION = "seen_version"
+        private const val PALETTE_EDGE = "palette_edge"
+        private const val PALETTE_ALONG = "palette_along"
+        private const val PALETTE_FOLDED = "palette_folded"
         /** The emulator tests sync with a stand-in for Google Drive. */
         @Volatile var remoteForTests: Remote? = null
         private const val NIGHT_PAGES = "night_pages"

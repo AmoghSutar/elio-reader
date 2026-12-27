@@ -7,56 +7,63 @@
     <FrameLayout android:id="@+id/workshop" android:layout_width="match_parent" android:layout_height="match_parent"
         android:importantForAccessibility="noHideDescendants" />
 
-<LinearLayout android:id="@+id/reader" android:layout_width="match_parent" android:layout_height="match_parent"
-    android:background="@color/paper" android:focusableInTouchMode="true" android:orientation="vertical">
+    <FrameLayout android:id="@+id/reader" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:background="@color/paper" android:focusableInTouchMode="true">
 
-    <LinearLayout android:layout_width="match_parent" android:layout_height="60dp"
-        android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="8dp">
-        <ImageButton android:id="@+id/home" style="@style/IconTool" android:src="@drawable/ic_back" android:contentDescription="@string/library" android:tooltipText="@string/library" />
-        <EditText android:id="@+id/address" android:layout_width="0dp" android:layout_height="44dp"
-            android:layout_marginHorizontal="4dp" android:layout_weight="1" android:autofillHints="" android:background="@drawable/field_bg"
-            android:hint="@string/address_hint" android:imeOptions="actionGo" android:inputType="textUri" android:paddingHorizontal="18dp"
-            android:selectAllOnFocus="true" android:singleLine="true" android:textColor="@color/ink" android:textColorHint="@color/soft" android:textSize="15sp" />
-        <TextView android:id="@+id/open" style="@style/Tool" android:text="@string/open" />
-        <ImageButton android:id="@+id/night" style="@style/IconTool" android:src="@drawable/ic_moon" android:contentDescription="@string/night_page" android:tooltipText="@string/night_page" />
-        <ImageButton android:id="@+id/keep" style="@style/IconTool" android:src="@drawable/ic_save" android:contentDescription="@string/save_offline" android:tooltipText="@string/save_offline" />
-    </LinearLayout>
+        <!-- As tall as the reader and pushed down by the top bar, so hiding the bar never changes the page's own size. -->
+        <FrameLayout android:id="@+id/page" android:layout_width="match_parent" android:layout_height="match_parent" android:translationY="60dp" />
 
-    <HorizontalScrollView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center_horizontal"
-        android:layout_marginHorizontal="8dp" android:layout_marginBottom="8dp" android:background="@drawable/bar_bg" android:clipToOutline="true" android:scrollbars="none">
-        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:gravity="center_vertical" android:orientation="horizontal" android:padding="4dp">
-            <ImageButton android:id="@+id/pen" style="@style/IconTool" android:src="@drawable/ic_pen" android:contentDescription="@string/pen" android:tooltipText="@string/pen" />
-            <ImageButton android:id="@+id/highlighter" style="@style/IconTool" android:src="@drawable/ic_highlighter" android:contentDescription="@string/highlighter" android:tooltipText="@string/highlighter" />
-            <ImageButton android:id="@+id/text" style="@style/IconTool" android:src="@drawable/ic_text" android:contentDescription="@string/text" android:tooltipText="@string/text" />
-            <ImageButton android:id="@+id/comment" style="@style/IconTool" android:src="@drawable/ic_comment" android:contentDescription="@string/comment" android:tooltipText="@string/comment" />
-            <ImageButton android:id="@+id/eraser" style="@style/IconTool" android:src="@drawable/ic_eraser" android:contentDescription="@string/eraser" android:tooltipText="@string/eraser" />
-            <ImageButton android:id="@+id/hand" style="@style/IconTool" android:src="@drawable/ic_hand" android:contentDescription="@string/hand" android:tooltipText="@string/hand" />
-            <View style="@style/Divider" />
-            <ImageButton android:id="@+id/colour1" style="@style/Swatch" android:contentDescription="@string/colour_1" />
-            <ImageButton android:id="@+id/colour2" style="@style/Swatch" android:contentDescription="@string/colour_2" />
-            <ImageButton android:id="@+id/colour3" style="@style/Swatch" android:contentDescription="@string/colour_3" />
-            <View style="@style/Divider" />
-            <ImageButton android:id="@+id/size1" style="@style/IconTool" android:src="@drawable/ic_size1" android:contentDescription="@string/size_1" android:tooltipText="@string/size_1" />
-            <ImageButton android:id="@+id/size2" style="@style/IconTool" android:src="@drawable/ic_size2" android:contentDescription="@string/size_2" android:tooltipText="@string/size_2" />
-            <ImageButton android:id="@+id/size3" style="@style/IconTool" android:src="@drawable/ic_size3" android:contentDescription="@string/size_3" android:tooltipText="@string/size_3" />
-            <View style="@style/Divider" />
-            <ImageButton android:id="@+id/undo" style="@style/IconTool" android:src="@drawable/ic_undo" android:contentDescription="@string/undo" android:tooltipText="@string/undo" />
-            <ImageButton android:id="@+id/redo" style="@style/IconTool" android:src="@drawable/ic_redo" android:contentDescription="@string/redo" android:tooltipText="@string/redo" />
-            <ImageButton android:id="@+id/notes" style="@style/IconTool" android:src="@drawable/ic_notes" android:contentDescription="@string/notes" android:tooltipText="@string/notes" />
+        <LinearLayout android:id="@+id/bar" android:layout_width="match_parent" android:layout_height="60dp" android:background="@color/paper"
+            android:clickable="true" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="8dp">
+            <ImageButton android:id="@+id/home" style="@style/IconTool" android:src="@drawable/ic_back" android:contentDescription="@string/library" android:tooltipText="@string/library" />
+            <!-- Only a label. A text field here would catch the pen: Android turns strokes near one into typed letters. -->
+            <LinearLayout android:id="@+id/title_box" android:layout_width="0dp" android:layout_height="48dp" android:layout_marginHorizontal="4dp" android:layout_weight="1"
+                android:background="@drawable/title_bg" android:gravity="center_vertical" android:orientation="vertical" android:paddingHorizontal="12dp">
+                <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium" android:maxLines="1" android:textColor="@color/ink" android:textSize="16sp" />
+                <TextView android:id="@+id/site" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end"
+                    android:maxLines="1" android:textColor="@color/soft" android:textSize="12sp" />
+            </LinearLayout>
+            <ImageButton android:id="@+id/night" style="@style/IconTool" android:src="@drawable/ic_moon" android:contentDescription="@string/night_page" android:tooltipText="@string/night_page" />
+            <ImageButton android:id="@+id/keep" style="@style/IconTool" android:src="@drawable/ic_save" android:contentDescription="@string/save_offline" android:tooltipText="@string/save_offline" />
         </LinearLayout>
-    </HorizontalScrollView>
 
-    <FrameLayout android:id="@+id/page" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
-        <FrameLayout android:id="@+id/panel" android:layout_width="300dp" android:layout_height="match_parent"
-            android:layout_gravity="end" android:background="@color/paper" android:clickable="true"
-            android:elevation="8dp" android:focusable="true" android:visibility="gone">
-            <ListView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="match_parent" />
+        <io.github.amoghsutar.elio.ToolPalette android:id="@+id/palette" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:background="@drawable/palette_bg" android:elevation="8dp">
+        <ImageButton android:id="@+id/current" style="@style/IconTool" android:src="@drawable/ic_pen" android:contentDescription="@string/unfold" android:tooltipText="@string/unfold" />
+        <ImageView android:id="@+id/grip" android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/ic_grip" android:contentDescription="@string/grip" />
+        <ImageButton android:id="@+id/pen" style="@style/IconTool" android:src="@drawable/ic_pen" android:contentDescription="@string/pen" android:tooltipText="@string/pen" />
+        <ImageButton android:id="@+id/highlighter" style="@style/IconTool" android:src="@drawable/ic_highlighter" android:contentDescription="@string/highlighter" android:tooltipText="@string/highlighter" />
+        <ImageButton android:id="@+id/text" style="@style/IconTool" android:src="@drawable/ic_text" android:contentDescription="@string/text" android:tooltipText="@string/text" />
+        <ImageButton android:id="@+id/comment" style="@style/IconTool" android:src="@drawable/ic_comment" android:contentDescription="@string/comment" android:tooltipText="@string/comment" />
+        <ImageButton android:id="@+id/eraser" style="@style/IconTool" android:src="@drawable/ic_eraser" android:contentDescription="@string/eraser" android:tooltipText="@string/eraser" />
+        <ImageButton android:id="@+id/hand" style="@style/IconTool" android:src="@drawable/ic_hand" android:contentDescription="@string/hand" android:tooltipText="@string/hand" />
+        <View android:id="@+id/divider1" style="@style/Divider" />
+        <ImageButton android:id="@+id/colour1" style="@style/Swatch" android:contentDescription="@string/colour_1" />
+        <ImageButton android:id="@+id/colour2" style="@style/Swatch" android:contentDescription="@string/colour_2" />
+        <ImageButton android:id="@+id/colour3" style="@style/Swatch" android:contentDescription="@string/colour_3" />
+        <ImageButton android:id="@+id/size1" style="@style/IconTool" android:src="@drawable/ic_size1" android:contentDescription="@string/size_1" android:tooltipText="@string/size_1" />
+        <ImageButton android:id="@+id/size2" style="@style/IconTool" android:src="@drawable/ic_size2" android:contentDescription="@string/size_2" android:tooltipText="@string/size_2" />
+        <ImageButton android:id="@+id/size3" style="@style/IconTool" android:src="@drawable/ic_size3" android:contentDescription="@string/size_3" android:tooltipText="@string/size_3" />
+        <View android:id="@+id/divider2" style="@style/Divider" />
+        <ImageButton android:id="@+id/undo" style="@style/IconTool" android:src="@drawable/ic_undo" android:contentDescription="@string/undo" android:tooltipText="@string/undo" />
+        <ImageButton android:id="@+id/redo" style="@style/IconTool" android:src="@drawable/ic_redo" android:contentDescription="@string/redo" android:tooltipText="@string/redo" />
+        <ImageButton android:id="@+id/notes" style="@style/IconTool" android:src="@drawable/ic_notes" android:contentDescription="@string/notes" android:tooltipText="@string/notes" />
+        <ImageButton android:id="@+id/fold" style="@style/IconTool" android:src="@drawable/ic_fold" android:contentDescription="@string/fold" android:tooltipText="@string/fold" />
+        </io.github.amoghsutar.elio.ToolPalette>
+
+        <LinearLayout android:id="@+id/panel" android:layout_width="300dp" android:layout_height="match_parent" android:layout_gravity="end"
+            android:background="@color/paper" android:clickable="true" android:elevation="12dp" android:focusable="true" android:orientation="vertical" android:visibility="gone">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="60dp" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="8dp">
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="sans-serif-medium"
+                    android:paddingHorizontal="12dp" android:text="@string/notes_title" android:textColor="@color/ink" android:textSize="18sp" />
+                <ImageButton android:id="@+id/close_notes" style="@style/IconTool" android:src="@drawable/ic_close" android:contentDescription="@string/close" android:tooltipText="@string/close" />
+            </LinearLayout>
             <TextView android:id="@+id/empty" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:padding="20dp" android:text="@string/no_notes" android:textColor="@color/ink" android:textSize="15sp" />
-        </FrameLayout>
+            <ListView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="match_parent" />
+        </LinearLayout>
     </FrameLayout>
-</LinearLayout>
 
     <!-- Holds the home screen. -->
     <FrameLayout android:id="@+id/library" android:layout_width="match_parent" android:layout_height="match_parent"
