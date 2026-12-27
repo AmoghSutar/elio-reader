@@ -36,9 +36,6 @@ run screens || own=1
 adb shell wm size 1080x2340; adb shell wm density 420; sleep 4
 run screens phone || own=1
 adb shell wm size reset; adb shell wm density reset; sleep 4
-run realPageOffline || echo "::warning::The offline check of the live website did not pass"
-adb shell cmd connectivity airplane-mode disable; sleep 5
-run realPage || echo "::warning::The check on the live website did not pass"
 # The update button, for real: ELIO fetches a build that calls itself 9.9.9 and installs it over itself.
 adb push next.apk /data/local/tmp/elio-next.apk
 adb shell appops set io.github.amoghsutar.elio REQUEST_INSTALL_PACKAGES allow
@@ -50,5 +47,10 @@ for i in $(seq 1 20); do
 done
 echo "after the update: $NOW"
 [ "$NOW" = "versionName=9.9.9" ] || { cat results/updatesItself-tablet.*; own=1; }
+# Last, because this heavy site sometimes brings the whole emulator down. It only gives warnings.
+LIMIT=90 adb pull /sdcard/Download/. results/ > /dev/null || true
+run realPageOffline || echo "::warning::The offline check of the live website did not pass"
+adb shell cmd connectivity airplane-mode disable; sleep 5
+run realPage || echo "::warning::The check on the live website did not pass"
 LIMIT=90 adb pull /sdcard/Download/. results/ > /dev/null || true
 exit $own
