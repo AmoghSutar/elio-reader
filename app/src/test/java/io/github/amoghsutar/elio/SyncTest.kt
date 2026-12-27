@@ -165,7 +165,7 @@ class SyncTest {
 
     /** Three devices, random edits, random lost connections. In the end all agree and no surviving note is lost. */
     @Test fun randomChangesAlwaysEndUpTheSame() {
-        repeat(60) { seed ->
+        repeat(150) { seed ->
             val random = Random(seed); val drive = FakeDrive()
             val devices = listOf("a", "b", "c").map { Device("$it$seed", drive) }
             var now = 100L

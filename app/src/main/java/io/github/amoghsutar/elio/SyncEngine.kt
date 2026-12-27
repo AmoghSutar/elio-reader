@@ -27,7 +27,8 @@ interface Remote {
  */
 class SyncEngine(private val device: DeviceFiles, private val remote: Remote, private val state: File) {
 
-    private class Agreed(val mine: String, val theirs: String)
+    /** The last version of a file both sides had: its text here, and its id and checksum on Drive. */
+    private class Agreed(val mine: String, val theirs: String, val id: String)
 
     private val agreed = HashMap<String, Agreed>()
     var changedHere = false
@@ -35,7 +36,7 @@ class SyncEngine(private val device: DeviceFiles, private val remote: Remote, pr
 
     init {
         runCatching { JSONObject(File(state, "index.json").readText()) }.getOrNull()?.let { o ->
-            for (k in o.keys()) agreed[k] = o.getJSONObject(k).run { Agreed(getString("mine"), getString("theirs")) }
+            for (k in o.keys()) agreed[k] = o.getJSONObject(k).run { Agreed(getString("mine"), getString("theirs"), optString("id")) }
         }
     }
 
@@ -64,10 +65,21 @@ class SyncEngine(private val device: DeviceFiles, private val remote: Remote, pr
                 if (large) convert(key, progress)
             }
         } finally {
-            val o = JSONObject()
-            for ((k, v) in agreed) o.put(k, JSONObject().put("mine", v.mine).put("theirs", v.theirs))
-            File(state, "index.json").writeText(o.toString())
+            writeIndex()
         }
+    }
+
+    private fun writeIndex() {
+        val o = JSONObject()
+        for ((k, v) in agreed) o.put(k, JSONObject().put("mine", v.mine).put("theirs", v.theirs).put("id", v.id))
+        val temp = File(state, "index.tmp").apply { writeText(o.toString()) }
+        temp.renameTo(File(state, "index.json"))
+    }
+
+    private fun agree(id: String, baseFile: File, text: String, there: RemoteFile) {
+        baseFile.writeText(text)
+        agreed[id] = Agreed(md5(text), there.md5, there.id)
+        writeIndex()
     }
 
     private fun small(key: String, part: String, there: List<RemoteFile>) {
@@ -87,9 +99,12 @@ class SyncEngine(private val device: DeviceFiles, private val remote: Remote, pr
             val base = if (before != null && baseFile.exists()) baseFile.readText() else null
             val texts = there.map { String(remote.read(it)) }
             if (!texts.all { device.valid(part, it) }) return       // damaged, or from a newer ELIO: leave it alone
-            for (t in texts) text = device.merge(key, part, base, t)
+            // Only the file we know descends from the base. A second one, made by another device at the same time, does not.
+            there.zip(texts).forEach { (file, t) -> text = device.merge(key, part, base.takeIf { file.id == before?.id }, t) }
             changedHere = changedHere || text != mine
             upload = text != null && texts.none { device.canonical(part, it) == text } || there.size > 1
+            // Drive's version is part of this device now. Note that before uploading, in case the connection drops.
+            if (upload) agree(id, baseFile, device.canonical(part, texts[0]), first)
         }
         if (text == null) return
         val result = if (!upload) first!! else {
@@ -97,8 +112,7 @@ class SyncEngine(private val device: DeviceFiles, private val remote: Remote, pr
             if (first == null) remote.create(key, part, 0, body) else remote.update(first, 0, body)
         }
         there.drop(1).forEach(remote::trash)       // two devices created the same file at once
-        baseFile.writeText(text)
-        agreed[id] = Agreed(md5(text), result.md5)
+        agree(id, baseFile, text, result)
     }
 
     private fun big(key: String, part: String, there: List<RemoteFile>, progress: (String) -> Unit) {
