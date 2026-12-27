@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.format.Formatter
 import android.text.InputType
 import android.text.TextUtils
 import android.view.ContextThemeWrapper
@@ -41,6 +42,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.IntentCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
@@ -79,6 +81,8 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     lateinit var home: HomeScreen
         private set
     private lateinit var covers: Covers
+    private lateinit var docs: Docs
+    private val pickFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { importFiles(it, openAfter = false) }
     /** Pages always load light, as their authors made them. The night button darkens them afterwards. */
     private lateinit var pageContext: Context
     private val settings by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
@@ -110,6 +114,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         store = InkStore(File(filesDir, "ink"))
         address = findViewById(R.id.address)
         covers = Covers(File(filesDir, "covers"))
+        docs = Docs(applicationContext, File(filesDir, "docs"))
         pageContext = ContextThemeWrapper(this, R.style.Theme_Elio_Page).apply {
             applyOverrideConfiguration(Configuration().apply { uiMode = Configuration.UI_MODE_NIGHT_NO })
         }
@@ -166,8 +171,15 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         super.onDestroy()
     }
 
-    /** A link shared from another app gets a choice. */
+    /** A file from another app is imported. A link gets a choice. */
     private fun handle(intent: Intent) {
+        val files = when (intent.action) {
+            Intent.ACTION_VIEW -> listOfNotNull(intent.data)
+            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> emptyList()
+        }.filter { it.scheme == "content" }
+        if (files.isNotEmpty()) return importFiles(files, openAfter = files.size == 1)
         val url = intent.getStringExtra(Intent.EXTRA_TEXT)?.let(InkStore::toAddress) ?: return
         if (intent.action == Intent.ACTION_SEND) offerLink(url) else open(url)
     }
@@ -186,21 +198,56 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         refreshHome()
     }
 
+    fun importFiles(files: List<Uri>, openAfter: Boolean) {
+        if (files.isEmpty()) return
+        importing = getString(R.string.importing)
+        if (inLibrary) refreshHome()
+        thread {
+            for (file in files) {
+                val result = runCatching {
+                    docs.import(file).also { d -> docs.firstPage(d.url)?.let { covers.write(InkStore.nameFor(d.url), it) } }
+                }
+                main.post { if (!isDestroyed) imported(result, openAfter) }
+            }
+            main.post { importing = null; if (!isDestroyed && inLibrary) refreshHome() }
+        }
+    }
+
+    private fun imported(result: Result<Docs.Imported>, openAfter: Boolean) = result.onSuccess { d ->
+        val now = System.currentTimeMillis()
+        val isNew = library.find(d.url) == null
+        val page = library.add(d.url, now)
+        if (isNew) page.apply { kind = d.kind; title = d.title }
+        if (covers.fileFor(page.key).exists()) page.coverAt = now
+        libraryChanged()
+        if (openAfter) open(d.url) else toast(getString(if (isNew) R.string.imported else R.string.already_there, page.name))
+    }.onFailure {
+        toast(if (it is Docs.UnknownKind) getString(R.string.unknown_kind, it.name) else getString(R.string.import_failed, it.message))
+    }
+
+    private var importing: String? = null
     private var savingText: String? = null
     private var handled = false
 
     /** Sends the home screen everything it shows. */
     private fun refreshHome() {
         val items = JSONArray()
-        for (p in library.pages) items.put(HomeScreen.item(p, if (isWaiting(p)) getString(R.string.state_waiting) else null, null))
+        for (p in library.pages) items.put(HomeScreen.item(p, if (isWaiting(p)) getString(R.string.state_waiting) else null, sizeOf(p)))
         val groups = JSONArray()
         for (g in library.groups) groups.put(JSONObject().put("name", g.name).put("colour", g.colour))
         home.show(JSONObject().put("items", items).put("groups", groups)
             .put("theme", theme).put("night", resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
-            .put("saving", savingText).put("welcome", !settings.getBoolean(WELCOMED, false) && library.pages.isEmpty())
+            .put("saving", savingText ?: importing).put("welcome", !settings.getBoolean(WELCOMED, false) && library.pages.isEmpty())
             .put("account", null).put("sync", JSONObject().put("busy", false).put("problem", false))
             .put("version", packageManager.getPackageInfo(packageName, 0).versionName)
-            .put("can", JSONObject().put("sync", false).put("import", false).put("office", false)))
+            .put("can", JSONObject().put("sync", false).put("import", true).put("office", false)))
+    }
+
+    private val sizes = HashMap<String, String?>()
+
+    /** For the item menu. */
+    private fun sizeOf(page: Page): String? = if (page.kind == "web") null else sizes.getOrPut(page.url) {
+        docs.folderFor(page.url)?.let(docs::info)?.optLong("size")?.let { Formatter.formatShortFileSize(this, it) }
     }
 
     private fun onHome(message: JSONObject) {
@@ -222,6 +269,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             }
             "deleteGroup" -> { library.deleteGroup(message.getString("name"), now); libraryChanged() }
             "remove" -> page?.let(::remove)
+            "import" -> pickFiles.launch(Docs.mimes(office = false))
             "paste" -> {
                 val text = getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)
                 val url = text?.toString()?.let(InkStore::toAddress)
@@ -332,6 +380,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             store.delete(page.url)
             copyFolder(page.url).deleteRecursively()
             covers.fileFor(page.key).delete()
+            docs.folderFor(page.url)?.deleteRecursively()
         }
     }
 
@@ -400,7 +449,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         // The page can only say "my layout changed". It gets no access to ink or files.
         web.addJavascriptInterface(object {
             @JavascriptInterface
-            fun layoutChanged() { main.post { locateInk() } }
+            fun layoutChanged() { main.post { locateInk(); findPageTops() } }
         }, "ElioApp")
         web.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) = showInkFor(url)
@@ -410,6 +459,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             }
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val url = request.url.toString()
+                if (request.url.host?.endsWith("." + Docs.HOST) == true) return docs.respond(request.url)
                 if (request.isForMainFrame) serving = library.folderFor(url)?.let { runCatching { OfflineCopy(it) }.getOrNull() }
                 return if (request.method == "GET") serving?.respond(url) else null
             }
@@ -449,7 +499,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
 
     private fun named(url: String?, title: String?) {
         val page = url?.let(library::find) ?: return
-        if (page.renamed || title.isNullOrBlank() || title == page.title || title.startsWith("http")) return
+        if (page.renamed || page.kind != "web" && page.kind != "html" || title.isNullOrBlank() || title == page.title || title.startsWith("http") || url.contains(title)) return
         page.title = title
         libraryChanged()
     }
@@ -457,7 +507,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     private fun viewWidth() = (web.width / resources.displayMetrics.density).roundToInt()
 
     /** A page keeps the width it was first opened with, even after the screen is turned. */
-    private fun widthFor(url: String): Int = runCatching { store.load(InkStore.pageKey(url)) }.getOrNull()?.layoutWidth
+    private fun widthFor(url: String): Int = if (docs.pdfFor(url) != null) Docs.PDF_WIDTH else runCatching { store.load(InkStore.pageKey(url)) }.getOrNull()?.layoutWidth
         ?: library.find(url)?.width?.takeIf { it > 0 } ?: viewWidth()
 
     private fun script(width: Int) = assets.open("elio.js").bufferedReader().use { it.readText() }
@@ -489,7 +539,9 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
 
     private fun showInkFor(url: String) {
         if (!url.startsWith("http")) return
-        address.setText(url)
+        address.setText(if (Docs.isDoc(url)) library.find(url)?.name ?: "" else url)
+        findViewById<View>(R.id.keep).visibility = if (Docs.isDoc(url)) View.GONE else View.VISIBLE
+        pageTops = null
         val newKey = InkStore.pageKey(url)
         if (newKey == key) return
         key = newKey
@@ -642,13 +694,28 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
                         val note = notes[position]
                         it.findViewById<TextView>(android.R.id.text1).text = note.text
                         it.findViewById<TextView>(android.R.id.text2).apply {
-                            text = note.anchor?.text
+                            text = note.anchor?.text ?: pageOf(note)?.let { p -> getString(R.string.page_number, p) }
                             maxLines = 1
                             ellipsize = TextUtils.TruncateAt.END
                         }
                     }
             }
             setOnItemClickListener { _, _, i, _ -> show(notes[i]) }
+        }
+    }
+
+    /** Where each page of an open PDF begins. */
+    private var pageTops: List<Double>? = null
+    private fun pageOf(note: Note): Int? = pageTops?.let { tops -> tops.indexOfLast { it <= note.y }.coerceAtLeast(0) + 1 }
+
+    private fun findPageTops() {
+        if (pageTops != null || key?.let(Docs::isDoc) != true) return
+        val at = key
+        web.evaluateJavascript("window.__elioTops || null") { r ->
+            val tops = runCatching { JSONArray(r) }.getOrNull() ?: return@evaluateJavascript
+            if (key != at) return@evaluateJavascript
+            pageTops = List(tops.length()) { tops.getDouble(it) }
+            refresh()
         }
     }
 

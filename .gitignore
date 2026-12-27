@@ -18,3 +18,4 @@ client_secret*.json
 *.mhtml
 *.epub
 *.pdf
+!app/src/main/assets/**

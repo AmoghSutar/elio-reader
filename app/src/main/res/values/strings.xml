@@ -46,4 +46,11 @@
     <string name="not_a_backup">this file is not an ELIO backup</string>
     <string name="night_page">Dark page</string>
     <string name="no_link_copied">There is no link on your clipboard</string>
+    <string name="importing">Importing…</string>
+    <string name="imported">Added: %1$s</string>
+    <string name="already_there">Already in your library: %1$s</string>
+    <string name="unknown_kind">ELIO cannot read this kind of file yet: %1$s</string>
+    <string name="import_failed">That file could not be imported: %1$s</string>
+    <string name="page_number">Page %1$d</string>
+    <string name="not_converted">This file is safe in your library. It becomes readable once ELIO has turned it into a PDF with your Google Drive. Sign in under Settings on the home screen, and stay online for a moment.</string>
 </resources>
