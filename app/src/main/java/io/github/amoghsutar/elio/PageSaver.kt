@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
@@ -187,6 +188,7 @@ class PageSaver(private val context: Context, private val host: FrameLayout, pri
             val quiet = busy.get() == 0 && SystemClock.uptimeMillis() - lastActivity > 1500
             if (!touring && (loaded && age > 1500 || age > 30_000)) {
                 touring = true
+                Log.i("ELIO", "save: page is up after $age ms, loaded=$loaded, busy=${busy.get()}")
                 web?.evaluateJavascript("window.__elio?.tour()", null)
             }
             if (age > 120_000 && !loaded) return finish(Result.failure(Problem(context.getString(R.string.took_too_long))))
@@ -202,6 +204,7 @@ class PageSaver(private val context: Context, private val host: FrameLayout, pri
         /** The page is complete. Take its cover before letting it go. */
         fun keep(title: String) {
             val w = web ?: return
+            Log.i("ELIO", "save complete after ${SystemClock.uptimeMillis() - started} ms, ${files.size} files")
             over = true
             w.evaluateJavascript("scrollTo({ top: 0, behavior: 'instant' })", null)
             Covers.ask(w) { addresses ->
@@ -240,6 +243,7 @@ class PageSaver(private val context: Context, private val host: FrameLayout, pri
         }
 
         fun finish(result: Result<Saved>) {
+            Log.i("ELIO", "save stopped: ${result.exceptionOrNull()}")
             stop()
             background.execute { folder.deleteRecursively() }
             done(result)

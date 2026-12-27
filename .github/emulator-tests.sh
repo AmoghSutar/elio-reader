@@ -4,12 +4,17 @@ mkdir -p results
 # The emulator's home screen sometimes freezes, and its "not responding" window then swallows the pen.
 adb shell settings put global hide_error_dialogs 1
 adb shell rm -f /sdcard/Download/*.png
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+ADB=$(type -P adb)
+# adb itself can hang when the emulator does, so nothing may wait forever.
+adb() { timeout "${LIMIT:-30}" "$ADB" "$@"; }
+sleep 20      # let the first start settle
+LIMIT=120 adb install -r app/build/outputs/apk/debug/app-debug.apk
+LIMIT=120 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 run() {
+  adb shell am force-stop com.google.android.apps.nexuslauncher
   adb logcat -c
   echo "== $1 ${2:-tablet} $(date +%T)"
-  timeout 200 adb shell am instrument -w -e class "io.github.amoghsutar.elio.PenTest#$1" -e tag "${2:-tablet}" \
+  LIMIT=200 adb shell am instrument -w -e class "io.github.amoghsutar.elio.PenTest#$1" -e tag "${2:-tablet}" \
     io.github.amoghsutar.elio.test/androidx.test.runner.AndroidJUnitRunner | tee "results/$1-${2:-tablet}.txt"
   adb logcat -d -s ELIO:I TestRunner:I ActivityTaskManager:W AndroidRuntime:E chromium:E | tail -60 | tee "results/$1-${2:-tablet}.log"
   if ! grep -q '^OK (' "results/$1-${2:-tablet}.txt"; then
@@ -23,6 +28,8 @@ run loopHasNoSpikes || own=1
 run highlighterTextAndComments || own=1
 run savedPageWorksWithoutTheSite || own=1
 run thicknessButtonsLookDifferent || own=1
+run pdfIsReadWrittenOnAndRemembered || own=1
+run notesTravelBetweenDevices || own=1
 run screens || own=1
 # The same at the size of a large phone.
 adb shell wm size 1080x2340; adb shell wm density 420; sleep 4
@@ -31,5 +38,5 @@ adb shell wm size reset; adb shell wm density reset; sleep 4
 run realPageOffline || echo "::warning::The offline check of the live website did not pass"
 adb shell cmd connectivity airplane-mode disable; sleep 5
 run realPage || echo "::warning::The check on the live website did not pass"
-adb pull /sdcard/Download/. results/ > /dev/null || true
+LIMIT=90 adb pull /sdcard/Download/. results/ > /dev/null || true
 exit $own

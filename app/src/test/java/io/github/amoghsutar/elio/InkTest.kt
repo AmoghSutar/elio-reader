@@ -85,7 +85,7 @@ class InkTest {
         val l = library()
         val short = l.add("https://t.co/1", 1).apply { groups += "A" }
         val full = l.add("https://x.org/a", 2)
-        assertSame(full, l.moved(short, "https://x.org/a"))
+        assertSame(full, l.moved(short, "https://x.org/a", 3))
         assertEquals(1, l.pages.size)
         assertSame(full, l.find("https://t.co/1"))
         assertTrue("A" in full.groups)

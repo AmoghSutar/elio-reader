@@ -53,6 +53,8 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
     }
 
     var listener: Listener? = null
+    /** True while the pen is down or a note is being dragged. */
+    val isWriting get() = live != null || drag != null
     /** Leaves the notes out, for taking a cover picture. */
     var hideInk = false
 

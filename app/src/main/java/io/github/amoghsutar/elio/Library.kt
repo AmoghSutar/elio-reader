@@ -40,6 +40,8 @@ class Page(var url: String) {
     var coverAt = 0L
     /** When title, groups, status or favourite last changed. */
     var changedAt = 0L
+    /** When notes on it last changed. */
+    var notedAt = 0L
 
     val key get() = InkStore.nameFor(url)
     val site get() = if (kind == "web") url.substringAfter("://").substringBefore('/').removePrefix("www.") else ""
@@ -48,7 +50,7 @@ class Page(var url: String) {
     fun toJson(): JSONObject = JSONObject().put("url", url).put("aliases", JSONArray(aliases)).put("kind", kind).put("title", title)
         .put("renamed", renamed).put("added", added).put("opened", opened).put("favourite", favourite).put("status", status.name)
         .put("groups", JSONArray(groups)).put("progress", progress).put("place", place)
-        .put("savedAt", savedAt).put("wantsCopy", wantsCopy).put("width", width).put("notes", notes).put("coverAt", coverAt).put("changedAt", changedAt)
+        .put("savedAt", savedAt).put("wantsCopy", wantsCopy).put("width", width).put("notes", notes).put("coverAt", coverAt).put("changedAt", changedAt).put("notedAt", notedAt)
 
     companion object {
         fun fromJson(o: JSONObject) = Page(o.getString("url")).apply {
@@ -69,6 +71,7 @@ class Page(var url: String) {
             notes = o.optInt("notes")
             coverAt = o.optLong("coverAt")
             changedAt = o.optLong("changedAt", added)
+            notedAt = o.optLong("notedAt")
         }
     }
 }
@@ -80,6 +83,8 @@ private fun JSONObject.strings(name: String): List<String> =
 class Library(private val file: File, private val copies: File) {
     val pages = mutableListOf<Page>()
     val groups = mutableListOf<Group>()
+    /** Addresses of deleted items and when, so other devices delete them too. */
+    val removed = mutableMapOf<String, Long>()
 
     /** Address to offline copy, for the threads that load pages. Replaced as a whole on every change. */
     @Volatile private var folders: Map<String, File> = emptyMap()
@@ -88,12 +93,17 @@ class Library(private val file: File, private val copies: File) {
 
     fun find(url: String): Page? = InkStore.pageKey(url).let { key -> pages.find { it.url == key || key in it.aliases } }
 
-    fun add(url: String, now: Long): Page = find(url) ?: Page(InkStore.pageKey(url)).also { it.added = now; it.changedAt = now; pages += it }
+    fun add(url: String, now: Long): Page = find(url) ?: Page(InkStore.pageKey(url)).also { it.added = now; it.changedAt = now; pages += it; removed.remove(it.url) }
+
+    fun remove(page: Page, now: Long) { pages.remove(page); removed[page.url] = now }
 
     /** A save showed that [page] really lives at [url]. Returns the entry to keep. */
-    fun moved(page: Page, url: String): Page {
+    fun moved(page: Page, url: String, now: Long): Page {
         val key = InkStore.pageKey(url)
         if (key == page.url) return page
+        removed[page.url] = now
+        removed.remove(key)
+        page.changedAt = now
         val target = pages.find { it !== page && it.url == key }
         if (target == null) {
             page.aliases += page.url
@@ -103,6 +113,7 @@ class Library(private val file: File, private val copies: File) {
         target.aliases += page.aliases + page.url
         target.groups += page.groups
         target.favourite = target.favourite || page.favourite
+        target.changedAt = now
         pages.remove(page)
         return target
     }
@@ -127,6 +138,7 @@ class Library(private val file: File, private val copies: File) {
             if (mine == null) {
                 if (!hasCopy(p.url)) p.savedAt = 0
                 pages += p
+                removed.remove(p.url)
                 continue
             }
             mine.groups += p.groups
@@ -146,6 +158,7 @@ class Library(private val file: File, private val copies: File) {
 
     fun toJson(): String = JSONObject().put("format", 1)
         .put("groups", JSONArray().also { all -> groups.forEach { all.put(JSONObject().put("name", it.name).put("colour", it.colour)) } })
+        .put("removed", JSONObject(removed.toMap()))
         .put("pages", JSONArray().also { all -> pages.forEach { all.put(it.toJson()) } }).toString()
 
     fun read(json: String) {
@@ -160,6 +173,8 @@ class Library(private val file: File, private val copies: File) {
         pages += read
         groups.clear()
         groups += named
+        removed.clear()
+        o.optJSONObject("removed")?.let { gone -> for (url in gone.keys()) removed[url] = gone.getLong(url) }
         changed()
     }
 

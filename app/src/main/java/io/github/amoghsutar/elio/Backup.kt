@@ -8,7 +8,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
-/** The whole library in one zip file: library.json, ink/, covers/ and pages/. */
+/** The whole library in one zip file: library.json, ink/, covers/, docs/ and pages/. */
 class Backup(private val files: File, private val scratch: File) {
 
     class Restored(val library: Library, val notCombined: Int)
@@ -17,6 +17,7 @@ class Backup(private val files: File, private val scratch: File) {
     fun write(out: OutputStream) = ZipOutputStream(out.buffered()).use { zip ->
         val all = listOf(File(files, "library.json")) +
             File(files, "ink").walk().filter { it.isFile && it.extension == "json" } +
+            File(files, "docs").walk().filter { it.isFile && ALLOWED.matches(it.relativeTo(files).invariantSeparatorsPath) } +
             File(files, "pages").walk().filter { it.isFile && ALLOWED.matches(it.relativeTo(files).invariantSeparatorsPath) }
         for (f in all + File(files, "covers").listFiles { f -> f.extension == "jpg" }.orEmpty()) if (f.exists()) {
             zip.putNextEntry(ZipEntry(f.relativeTo(files).invariantSeparatorsPath))
@@ -56,6 +57,13 @@ class Backup(private val files: File, private val scratch: File) {
                     if (!folder.renameTo(target)) folder.copyRecursively(target)
                 }
             }
+            for (folder in File(scratch, "docs").listFiles().orEmpty()) {
+                val target = File(files, "docs/${folder.name}")
+                if (File(folder, "info.json").exists() && File(folder, "source").exists() && !target.exists()) {
+                    target.parentFile!!.mkdirs()
+                    if (!folder.renameTo(target)) folder.copyRecursively(target)
+                }
+            }
             for (f in File(scratch, "covers").listFiles().orEmpty()) {
                 val target = File(files, "covers/${f.name}")
                 if (!target.exists()) f.copyTo(target)
@@ -67,6 +75,6 @@ class Backup(private val files: File, private val scratch: File) {
     }
 
     companion object {
-        private val ALLOWED = Regex("""library\.json|ink/[0-9a-f]{32}\.json|covers/[0-9a-f]{32}\.jpg|pages/[0-9a-f]{32}/(index\.json|f\d+)""")
+        private val ALLOWED = Regex("""library\.json|ink/[0-9a-f]{32}\.json|covers/[0-9a-f]{32}\.jpg|docs/[0-9a-f]{32}/(?:source|view\.pdf|info\.json)|pages/[0-9a-f]{32}/(index\.json|f\d+)""")
     }
 }
