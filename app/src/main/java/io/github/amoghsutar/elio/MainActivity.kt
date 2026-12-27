@@ -238,6 +238,8 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
 
     /** Android keeps this choice and restarts the screen if it changes anything. */
     private fun applyTheme() {
+        if (theme == appliedTheme) return       // once per start, so this can never go round in circles
+        appliedTheme = theme
         if (Build.VERSION.SDK_INT >= 31) getSystemService(UiModeManager::class.java).setApplicationNightMode(when (theme) {
             "dark" -> UiModeManager.MODE_NIGHT_YES
             "light" -> UiModeManager.MODE_NIGHT_NO
@@ -771,6 +773,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         private const val OPEN_PAGE = "open_page"
         private const val HANDLED = "handled"
         private const val THEME = "theme"
+        private var appliedTheme: String? = null
         private const val WELCOMED = "welcomed"
         private const val NIGHT_PAGES = "night_pages"
         val PEN_COLOURS = intArrayOf(0xFF1A1A1A.toInt(), 0xFF1F4FD8.toInt(), 0xFFD0281E.toInt())

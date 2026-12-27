@@ -8,9 +8,14 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 run() {
   adb logcat -c
-  adb shell am instrument -w -e class "io.github.amoghsutar.elio.PenTest#$1" -e tag "${2:-tablet}" \
+  echo "== $1 ${2:-tablet} $(date +%T)"
+  timeout 200 adb shell am instrument -w -e class "io.github.amoghsutar.elio.PenTest#$1" -e tag "${2:-tablet}" \
     io.github.amoghsutar.elio.test/androidx.test.runner.AndroidJUnitRunner | tee "results/$1-${2:-tablet}.txt"
-  adb logcat -d -s ELIO:I AndroidRuntime:E chromium:E | tail -60 | tee "results/$1-${2:-tablet}.log"
+  adb logcat -d -s ELIO:I TestRunner:I ActivityTaskManager:W AndroidRuntime:E chromium:E | tail -60 | tee "results/$1-${2:-tablet}.log"
+  if ! grep -q '^OK (' "results/$1-${2:-tablet}.txt"; then
+    adb exec-out screencap -p > "results/failed-$1-${2:-tablet}.png"
+    adb shell am force-stop io.github.amoghsutar.elio
+  fi
   grep -q '^OK (' "results/$1-${2:-tablet}.txt"
 }
 run inkStaysWithItsParagraph; own=$?
