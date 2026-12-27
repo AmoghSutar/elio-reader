@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.text.StaticLayout
@@ -52,6 +53,15 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
     }
 
     var listener: Listener? = null
+    /** Leaves the notes out, for taking a cover picture. */
+    var hideInk = false
+
+    /** Turns the page and its ink dark. Colours keep their hue, only light and dark swap. */
+    var night = false
+        set(value) {
+            field = value
+            setLayerType(if (value) LAYER_TYPE_HARDWARE else LAYER_TYPE_NONE, if (value) Paint().apply { colorFilter = ColorMatrixColorFilter(NIGHT) } else null)
+        }
     var tool = Tool.PEN
     var penColor = Color.BLACK
     var penSize = 2.6f                 // page units
@@ -201,7 +211,7 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         val marker = tool == Tool.HIGHLIGHTER
         val color = if (marker) highlighterColor else penColor
         val size = if (marker) highlighterSize else penSize
-        val wetColor = if (marker) seeThrough(color) else color
+        val wetColor = (if (marker) seeThrough(color) else color).let { if (night) atNight(it) else it }
         val id = wetInk.startStroke(event, pointerId, brush(wetColor, size * pageScale, 0.1f, marker))
         penCounts[0]++
         origins[id] = Origin(scrollX, scrollY, pageScale, color, size, marker)
@@ -329,6 +339,7 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (hideInk) return
         val s = pageScale
         val left = scrollX / s
         val top = scrollY / s
@@ -381,7 +392,20 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         return Color.argb(128, part(Color.red(c)), part(Color.green(c)), part(Color.blue(c)))
     }
 
+    /** The stroke under the pen is drawn outside the page, so it needs the night colour worked out. */
+    private fun atNight(c: Int): Int {
+        val v = floatArrayOf(Color.red(c).toFloat(), Color.green(c).toFloat(), Color.blue(c).toFloat())
+        fun row(i: Int) = (0..2).sumOf { (NIGHT[i * 5 + it] * v[it]).toDouble() }.plus(NIGHT[i * 5 + 4]).toInt().coerceIn(0, 255)
+        return Color.argb(Color.alpha(c), row(0), row(1), row(2))
+    }
+
     companion object {
+        /** Inverts, then turns the hue back by half a circle. White becomes a soft near-black. */
+        private val NIGHT = floatArrayOf(
+            0.52f, -1.29f, -0.13f, 0f, 248f,
+            -0.39f, -0.38f, -0.13f, 0f, 248f,
+            -0.39f, -1.29f, 0.78f, 0f, 248f,
+            0f, 0f, 0f, 1f, 0f)
         const val ERASER_DP = 8f
         const val TEXT_SIZE = 18f      // page units, like the rest below
         const val TEXT_WIDTH = 320f

@@ -60,8 +60,8 @@ class InkTest {
 
     @Test fun libraryKeepsEverything() {
         val a = library()
-        a.categories += "Robots"
-        a.add("https://x.org", 5).apply { title = "X"; favourite = true; status = Status.FINISHED; categories += "Robots"; progress = .4; place = "{\"y\":3}"; savedAt = 9 }
+        a.editGroup(null, "Robots", "sky", 1)
+        a.add("https://x.org", 5).apply { title = "X"; favourite = true; status = Status.FINISHED; groups += "Robots"; progress = .4; place = "{\"y\":3}"; savedAt = 9 }
         a.write(a.toJson())
         val b = library().apply { load(InkStore(temp.root), 0) }
         val p = b.find("https://x.org/#part")!!
@@ -70,14 +70,25 @@ class InkTest {
         assertNotNull(b.folderFor("https://x.org/"))
     }
 
+    @Test fun categoriesFromTheLastVersionBecomeGroups() {
+        java.io.File(temp.root, "library.json").writeText("""{"format":1,"categories":["Robots","study"],"pages":[{"url":"https://x.org/","categories":["Robots"],"title":"X","added":4}]}""")
+        val l = library().apply { load(InkStore(temp.root), 0) }
+        assertEquals(listOf("Leisure", "Work", "Robots", "study"), l.groups.map { it.name })
+        assertEquals(setOf("Robots"), l.pages.single().groups)
+        l.editGroup("Robots", "Machines", "pink", 9)
+        assertEquals(setOf("Machines"), l.pages.single().groups); assertEquals(9, l.pages.single().changedAt)
+        l.deleteGroup("Machines", 10)
+        assertTrue(l.pages.single().groups.isEmpty()); assertEquals(3, l.groups.size)
+    }
+
     @Test fun aShortLinkAndItsPageAreOneEntry() {
         val l = library()
-        val short = l.add("https://t.co/1", 1).apply { categories += "A" }
+        val short = l.add("https://t.co/1", 1).apply { groups += "A" }
         val full = l.add("https://x.org/a", 2)
         assertSame(full, l.moved(short, "https://x.org/a"))
         assertEquals(1, l.pages.size)
         assertSame(full, l.find("https://t.co/1"))
-        assertTrue("A" in full.categories)
+        assertTrue("A" in full.groups)
     }
 
     @Test fun notesFromOlderVersionsAppearAndDamageIsKept() {

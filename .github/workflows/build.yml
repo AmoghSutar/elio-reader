@@ -34,12 +34,13 @@ jobs:
           echo "ELIO_KEY_PASSWORD=$password" >> "$GITHUB_ENV"
           echo "KIND=permanent-key" >> "$GITHUB_ENV"
       - run: ./gradlew testDebugUnitTest lintDebug assembleRelease --stacktrace
-      - run: cp app/build/outputs/apk/release/app-release.apk ELIO-0.3.0.apk
-      - run: $(ls -d $ANDROID_HOME/build-tools/* | tail -1)/apksigner verify --print-certs ELIO-0.3.0.apk
+      - run: cp app/build/outputs/apk/release/app-release.apk ELIO-0.4.0.apk
+      - run: $(ls -d $ANDROID_HOME/build-tools/* | tail -1)/apksigner verify --print-certs ELIO-0.4.0.apk
       - uses: actions/upload-artifact@v4
-        with: { name: "ELIO-0.3.0-${{ env.KIND }}", path: ELIO-0.3.0.apk, overwrite: true }
+        with: { name: "ELIO-0.4.0-${{ env.KIND }}", path: ELIO-0.4.0.apk, overwrite: true }
   emulator:
     runs-on: ubuntu-latest
+    permissions: { contents: write }
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -52,6 +53,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - run: ./gradlew assembleDebug assembleDebugAndroidTest
+      - run: which convert || (sudo apt-get update -q && sudo apt-get install -qy imagemagick)
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -63,3 +65,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: emulator-results, path: results/, retention-days: 3 }
+      # Pictures of ELIO's own screens and test page, on a branch of their own that is replaced every time.
+      - name: Publish screenshots
+        if: always()
+        run: |
+          mkdir shots && cp results/*.png shots/ 2>/dev/null || exit 0
+          cd shots
+          for f in *.png; do convert "$f" -resize '1400x1400>' -quality 82 "${f%.png}.jpg" && rm "$f"; done
+          git init -q -b test-screenshots
+          git config user.name github-actions && git config user.email github-actions@users.noreply.github.com
+          git add . && git commit -qm "Screenshots of ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" test-screenshots

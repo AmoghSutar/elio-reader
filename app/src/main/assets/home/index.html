@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:">
+<title>ELIO</title>
+<link rel="stylesheet" href="home.css">
+</head>
+<body>
+<header id="top">
+  <svg class="badge" viewBox="0 0 72 72" aria-label="ELIO"><rect width="72" height="72" rx="20"/><path d="M15 42C27 44 50 37 50 26C50 18 43 15 37 15C26 15 21 25 21 36C21 49 29 57 39 57C48 57 54 52 58 45"/></svg>
+  <label class="search"><svg viewBox="0 0 24 24"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM16 16l4 4"/></svg><input id="search" type="search" enterkeyhint="go" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Search or paste a link"></label>
+  <button class="round" id="theme" aria-label="Switch between dark and light"></button>
+  <button class="round" id="account" aria-label="Account and settings"></button>
+</header>
+<main id="main"></main>
+<div id="saving" hidden></div>
+<button id="add" aria-label="Add a page or file"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+<div id="toast" role="status"></div>
+<div id="veil" hidden></div>
+<section id="sheet" role="dialog" aria-modal="true" hidden></section>
+<section id="welcome" hidden></section>
+<script src="home.js"></script>
+</body>
+</html>

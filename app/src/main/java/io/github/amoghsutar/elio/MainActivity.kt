@@ -1,15 +1,21 @@
 package io.github.amoghsutar.elio
 
 import android.app.AlertDialog
+import android.app.UiModeManager
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.text.TextUtils
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -46,9 +52,10 @@ import org.json.JSONTokener
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
-class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Actions {
+class MainActivity : ComponentActivity(), InkWebView.Listener {
 
     lateinit var web: InkWebView
         private set
@@ -69,8 +76,12 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
 
     lateinit var library: Library
         private set
-    lateinit var screen: LibraryScreen
+    lateinit var home: HomeScreen
         private set
+    private lateinit var covers: Covers
+    /** Pages always load light, as their authors made them. The night button darkens them afterwards. */
+    private lateinit var pageContext: Context
+    private val settings by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
     private lateinit var pageSaver: PageSaver
     private val queue = ArrayDeque<Page>()
     private var saving: Page? = null
@@ -84,34 +95,50 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // The app is always light, so the clock and battery icons must be dark.
-        val bars = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        applyTheme()
+        val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
         enableEdgeToEdge(bars, bars)
         setContentView(R.layout.main)
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.root)) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             v.updatePadding(bars.left, bars.top, bars.right, bars.bottom)
+            // The home screen makes room for the keyboard. A page does not, or its notes would jump.
+            val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom - bars.bottom
+            findViewById<View>(R.id.library).updatePadding(bottom = keyboard.coerceAtLeast(0))
             WindowInsetsCompat.CONSUMED
         }
         store = InkStore(File(filesDir, "ink"))
         address = findViewById(R.id.address)
+        covers = Covers(File(filesDir, "covers"))
+        pageContext = ContextThemeWrapper(this, R.style.Theme_Elio_Page).apply {
+            applyOverrideConfiguration(Configuration().apply { uiMode = Configuration.UI_MODE_NIGHT_NO })
+        }
         setUpPage()
         setUpTools()
         val copies = File(filesDir, "pages")
         library = Library(File(filesDir, "library.json"), copies).apply { load(store, System.currentTimeMillis()) }
-        pageSaver = PageSaver(this, findViewById(R.id.workshop), copies)
-        screen = LibraryScreen(this, library, this)
+        pageSaver = PageSaver(pageContext, findViewById(R.id.workshop), copies, covers)
+        home = HomeScreen(this, File(filesDir, "covers"), ::onHome)
+        findViewById<FrameLayout>(R.id.library).addView(home, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         showLibrary()
         onBackPressedDispatcher.addCallback(this) {
             when {
-                inLibrary -> finish()
+                inLibrary -> home.back { if (!it) moveTaskToBack(true) }
                 web.canGoBack() -> web.goBack()
                 else -> showLibrary()
             }
         }
         // Wait for the first layout: the page width is needed before loading.
         val before = savedInstanceState?.getString(OPEN_PAGE)
-        web.post { if (savedInstanceState == null) handle(intent) else before?.let(::open) }
+        web.post {
+            // Switching between dark and light restarts the screen, so the intent may already be done.
+            if (savedInstanceState?.getBoolean(HANDLED) != true) handle(intent)
+            else before?.let(::open)
+            handled = true
+            queue += library.pages.filter { it.wantsCopy }
+            saveNext()
+        }
+        addMissingCovers()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -122,6 +149,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         if (!inLibrary) outState.putString(OPEN_PAGE, key)
+        outState.putBoolean(HANDLED, handled)
     }
 
     override fun onStop() {
@@ -133,6 +161,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
         main.removeCallbacksAndMessages(null)
         pageSaver.close()
         web.destroy()
+        home.destroy()
         disk.shutdown()
         super.onDestroy()
     }
@@ -152,9 +181,83 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
 
     private fun showLibrary() {
         rememberPlace()
-        screen.refresh()
         findViewById<View>(R.id.library).visibility = View.VISIBLE
         findViewById<View>(R.id.reader).visibility = View.INVISIBLE      // keeps its size, stops drawing
+        refreshHome()
+    }
+
+    private var savingText: String? = null
+    private var handled = false
+
+    /** Sends the home screen everything it shows. */
+    private fun refreshHome() {
+        val items = JSONArray()
+        for (p in library.pages) items.put(HomeScreen.item(p, if (isWaiting(p)) getString(R.string.state_waiting) else null, null))
+        val groups = JSONArray()
+        for (g in library.groups) groups.put(JSONObject().put("name", g.name).put("colour", g.colour))
+        home.show(JSONObject().put("items", items).put("groups", groups)
+            .put("theme", theme).put("night", resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
+            .put("saving", savingText).put("welcome", !settings.getBoolean(WELCOMED, false) && library.pages.isEmpty())
+            .put("account", null).put("sync", JSONObject().put("busy", false).put("problem", false))
+            .put("version", packageManager.getPackageInfo(packageName, 0).versionName)
+            .put("can", JSONObject().put("sync", false).put("import", false).put("office", false)))
+    }
+
+    private fun onHome(message: JSONObject) {
+        val now = System.currentTimeMillis()
+        val page = if (message.isNull("url")) null else library.find(message.getString("url"))
+        fun change(work: Page.() -> Unit) { page?.apply { work(); changedAt = now }; libraryChanged() }
+        when (message.getString("what")) {
+            "open" -> open(message.getString("url"))
+            "later" -> saveOffline(library.add(message.getString("url"), now))
+            "save" -> page?.let(::saveOffline)
+            "favourite" -> change { favourite = !favourite }
+            "status" -> change { status = Status.valueOf(message.getString("status")) }
+            "rename" -> change { title = message.getString("name"); renamed = true }
+            "group" -> change { message.getString("name").let { if (!groups.remove(it)) groups += it } }
+            "editGroup" -> {
+                val name = message.getString("name")
+                library.editGroup(if (message.isNull("old")) null else message.getString("old"), name, message.getString("colour"), now)
+                if (page != null) change { groups += name } else libraryChanged()
+            }
+            "deleteGroup" -> { library.deleteGroup(message.getString("name"), now); libraryChanged() }
+            "remove" -> page?.let(::remove)
+            "paste" -> {
+                val text = getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)
+                val url = text?.toString()?.let(InkStore::toAddress)
+                if (url != null) home.offer(url) else home.toast(getString(R.string.no_link_copied))
+            }
+            "theme" -> { settings.edit().putString(THEME, message.getString("theme")).apply(); applyTheme(); refreshHome() }
+            "skipWelcome" -> { settings.edit().putBoolean(WELCOMED, true).apply(); refreshHome() }
+            "backUp" -> createBackup.launch("ELIO backup ${java.time.LocalDate.now()}.zip")
+            "restore" -> openBackup.launch(arrayOf("application/zip", "application/octet-stream"))
+        }
+    }
+
+    private val theme get() = settings.getString(THEME, "dark")!!
+
+    /** Android keeps this choice and restarts the screen if it changes anything. */
+    private fun applyTheme() {
+        if (Build.VERSION.SDK_INT >= 31) getSystemService(UiModeManager::class.java).setApplicationNightMode(when (theme) {
+            "dark" -> UiModeManager.MODE_NIGHT_YES
+            "light" -> UiModeManager.MODE_NIGHT_NO
+            else -> UiModeManager.MODE_NIGHT_AUTO
+        })
+    }
+
+    /** Pages from before 0.4 have no cover yet. */
+    private fun addMissingCovers() {
+        val missing = library.pages.filter { it.coverAt == 0L && it.savedAt > 0 }.map { Triple(it.url, it.key, copyFolder(it.url)) }
+        if (missing.isEmpty()) return
+        thread(isDaemon = true) {
+            for ((url, key, folder) in missing) if (covers.fromCopy(key, url, folder)) main.post { gotCover(url) }
+        }
+    }
+
+    private fun gotCover(url: String) {
+        if (isDestroyed) return
+        library.find(url)?.coverAt = System.currentTimeMillis()
+        libraryChanged()
     }
 
     private fun showReader() {
@@ -162,32 +265,27 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
         findViewById<View>(R.id.reader).visibility = View.VISIBLE
     }
 
-    override fun offerLink(url: String) {
-        AlertDialog.Builder(this).setTitle(url)
-            .setPositiveButton(R.string.save_later) { _, _ ->
-                saveOffline(library.add(url, System.currentTimeMillis()))
-                if (!inLibrary) toast(getString(R.string.save_later))
-            }
-            .setNeutralButton(R.string.open_now) { _, _ -> open(url) }
-            .show()
+    /** A link from another app: the home screen asks what to do with it. */
+    private fun offerLink(url: String) {
+        showLibrary()
+        home.offer(url)
     }
 
-    override fun openPage(url: String) = open(url)
+    fun isWaiting(page: Page) = page === saving || page in queue
 
-    override fun isWaiting(page: Page) = page === saving || page in queue
-
-    override fun libraryChanged() {
+    fun libraryChanged() {
         library.changed()
         val json = library.toJson()
         onDisk {
             try { library.write(json) } catch (e: Exception) { main.post { toast(getString(R.string.save_failed, e.message)) } }
         }
         findViewById<View>(R.id.keep).isSelected = key?.let(library::find)?.savedAt?.let { it > 0 } == true
-        if (inLibrary) screen.refresh()
+        if (inLibrary) refreshHome()
     }
 
-    override fun saveOffline(page: Page) {
+    fun saveOffline(page: Page) {
         if (!isWaiting(page)) queue += page
+        page.wantsCopy = true
         libraryChanged()
         saveNext()
     }
@@ -196,20 +294,21 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
         if (saving != null) return
         val page = queue.removeFirstOrNull() ?: return
         saving = page
-        val strip = findViewById<TextView>(R.id.progress)
         fun progress(files: Int) {
-            strip.visibility = View.VISIBLE
-            strip.text = getString(R.string.saving, page.name, files)
+            savingText = getString(R.string.saving, page.name, files)
+            if (inLibrary) refreshHome()
         }
         progress(0)
         val width = widthFor(page.url)
         pageSaver.save(page.url, width, script(width), ::progress) { result ->
             saving = null
-            strip.visibility = View.GONE
+            savingText = null
+            page.wantsCopy = false
             result.onSuccess { saved ->
                 // It may have been removed from the library in the meantime.
                 if (page in library.pages) library.moved(page, saved.url).apply {
-                    if (saved.title.isNotBlank()) title = saved.title
+                    if (saved.title.isNotBlank() && !renamed) title = saved.title
+                    if (saved.cover) coverAt = System.currentTimeMillis()
                     savedAt = System.currentTimeMillis()
                     this.width = saved.width
                     toast(getString(R.string.saved, name))
@@ -222,7 +321,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
 
     private fun copyFolder(url: String) = File(filesDir, "pages/${InkStore.nameFor(url)}")
 
-    override fun remove(page: Page) {
+    fun remove(page: Page) {
         library.pages -= page
         queue -= page
         if (key == page.url) closePage()
@@ -230,6 +329,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
         onDisk {
             store.delete(page.url)
             copyFolder(page.url).deleteRecursively()
+            covers.fileFor(page.key).delete()
         }
     }
 
@@ -242,9 +342,6 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
         web.loadUrl("about:blank")
         refresh()
     }
-
-    override fun backUp() = createBackup.launch("ELIO backup ${java.time.LocalDate.now()}.zip")
-    override fun restore() = openBackup.launch(arrayOf("application/zip", "application/octet-stream"))
 
     private fun backup() = Backup(filesDir, File(cacheDir, "restore"))
 
@@ -295,7 +392,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
 
     private fun setUpPage() {
         val wetInk = InProgressStrokesView(this)
-        web = InkWebView(this, wetInk)
+        web = InkWebView(pageContext, wetInk)
         web.listener = this
         PageSaver.setUp(web)
         // The page can only say "my layout changed". It gets no access to ink or files.
@@ -318,6 +415,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
                 named(url, view.title)
                 resumeAt?.let { view.evaluateJavascript("window.__elio?.resume($it)", null) }
                 resumeAt = null
+                main.postDelayed({ coverFromReader(url) }, 2500)
             }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                 request.url.scheme != "https" && request.url.scheme != "http"
@@ -334,9 +432,22 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
         }
     }
 
+    private fun coverFromReader(url: String) {
+        val page = library.find(url) ?: return
+        if (page.coverAt > 0 || page.url != key || inLibrary) return
+        web.hideInk = true
+        val picture = runCatching { Covers.picture(web) }.getOrNull()
+        web.hideInk = false
+        Covers.ask(web) { addresses ->
+            thread(isDaemon = true) {
+                if (covers.download(page.key, addresses) || picture != null && covers.write(page.key, picture)) main.post { gotCover(page.url) }
+            }
+        }
+    }
+
     private fun named(url: String?, title: String?) {
         val page = url?.let(library::find) ?: return
-        if (title.isNullOrBlank() || title == page.title || title.startsWith("http")) return
+        if (page.renamed || title.isNullOrBlank() || title == page.title || title.startsWith("http")) return
         page.title = title
         libraryChanged()
     }
@@ -636,6 +747,10 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
             panel.visibility = if (open) View.VISIBLE else View.GONE
             it.isSelected = open
         }
+        val night = findViewById<View>(R.id.night)
+        fun showNight() { web.night = settings.getBoolean(NIGHT_PAGES, false); night.isSelected = web.night }
+        night.setOnClickListener { settings.edit().putBoolean(NIGHT_PAGES, !web.night).apply(); showNight() }
+        showNight()
         findViewById<View>(R.id.home).setOnClickListener { showLibrary() }
         findViewById<View>(R.id.keep).setOnClickListener { keepOpenPage() }
         findViewById<View>(R.id.open).setOnClickListener { openTyped() }
@@ -649,10 +764,15 @@ class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Act
         open(url)
     }
 
-    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    private fun toast(message: String) =
+        if (inLibrary) home.toast(message) else Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     companion object {
         private const val OPEN_PAGE = "open_page"
+        private const val HANDLED = "handled"
+        private const val THEME = "theme"
+        private const val WELCOMED = "welcomed"
+        private const val NIGHT_PAGES = "night_pages"
         val PEN_COLOURS = intArrayOf(0xFF1A1A1A.toInt(), 0xFF1F4FD8.toInt(), 0xFFD0281E.toInt())
         val HIGHLIGHTER_COLOURS = intArrayOf(0xFFFFE95C.toInt(), 0xFFB4F0A0.toInt(), 0xFFFFBCD6.toInt())
         val PEN_SIZES = floatArrayOf(1.6f, 2.6f, 4.5f)
