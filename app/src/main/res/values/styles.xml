@@ -1,14 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="paper">#FFF8EC</color>
-    <color name="ink">#2B2118</color>
+    <color name="paper">#F1F1EC</color>
+    <color name="card">#FFFFFF</color>
+    <color name="ink">#121214</color>
+    <color name="soft">#66656D</color>
+    <color name="line">#DCDCD4</color>
+    <color name="lime">#D9FF43</color>
     <color name="night">#121214</color>
+    <color name="accent">#5B3FE0</color>
     <color name="sun">#F2A51F</color>
     <style name="Theme.Elio" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:colorAccent">@color/sun</item>
+        <item name="android:colorAccent">@color/accent</item>
         <item name="android:windowBackground">@color/paper</item>
-        <item name="android:windowLightStatusBar">true</item>
     </style>
+    <!-- For web pages, whatever the rest of the app looks like. -->
+    <style name="Theme.Elio.Page" parent="android:Theme.Material.Light.NoActionBar" />
     <style name="Tool">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">48dp</item>
@@ -26,19 +32,21 @@
         <item name="android:layout_height">48dp</item>
         <item name="android:padding">12dp</item>
         <item name="android:scaleType">fitCenter</item>
+        <item name="android:tint">@color/tool_tint</item>
         <item name="android:background">@drawable/tool_bg</item>
     </style>
     <style name="Divider">
         <item name="android:layout_width">1dp</item>
         <item name="android:layout_height">24dp</item>
         <item name="android:layout_marginHorizontal">8dp</item>
-        <item name="android:background">#332B2118</item>
+        <item name="android:background">@color/line</item>
     </style>
     <style name="Swatch">
         <item name="android:layout_width">48dp</item>
         <item name="android:layout_height">48dp</item>
         <item name="android:padding">12dp</item>
         <item name="android:src">@drawable/swatch</item>
+        <item name="android:foreground">@drawable/ring</item>
         <item name="android:background">@drawable/tool_bg</item>
     </style>
 </resources>

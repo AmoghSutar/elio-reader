@@ -3,24 +3,33 @@
 mkdir -p results
 # The emulator's home screen sometimes freezes, and its "not responding" window then swallows the pen.
 adb shell settings put global hide_error_dialogs 1
+adb shell rm -f /sdcard/Download/*.png
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 run() {
   adb logcat -c
-  adb shell am instrument -w -e class "io.github.amoghsutar.elio.PenTest#$1" \
-    io.github.amoghsutar.elio.test/androidx.test.runner.AndroidJUnitRunner | tee "results/$1.txt"
-  adb logcat -d -s ELIO:I AndroidRuntime:E chromium:E | tail -60 | tee "results/$1.log"
-  grep -q '^OK (' "results/$1.txt"
+  echo "== $1 ${2:-tablet} $(date +%T)"
+  timeout 200 adb shell am instrument -w -e class "io.github.amoghsutar.elio.PenTest#$1" -e tag "${2:-tablet}" \
+    io.github.amoghsutar.elio.test/androidx.test.runner.AndroidJUnitRunner | tee "results/$1-${2:-tablet}.txt"
+  adb logcat -d -s ELIO:I TestRunner:I ActivityTaskManager:W AndroidRuntime:E chromium:E | tail -60 | tee "results/$1-${2:-tablet}.log"
+  if ! grep -q '^OK (' "results/$1-${2:-tablet}.txt"; then
+    adb exec-out screencap -p > "results/failed-$1-${2:-tablet}.png"
+    adb shell am force-stop io.github.amoghsutar.elio
+  fi
+  grep -q '^OK (' "results/$1-${2:-tablet}.txt"
 }
 run inkStaysWithItsParagraph; own=$?
 run loopHasNoSpikes || own=1
 run highlighterTextAndComments || own=1
 run savedPageWorksWithoutTheSite || own=1
 run thicknessButtonsLookDifferent || own=1
+run screens || own=1
+# The same at the size of a large phone.
+adb shell wm size 1080x2340; adb shell wm density 420; sleep 4
+run screens phone || own=1
+adb shell wm size reset; adb shell wm density reset; sleep 4
 run realPageOffline || echo "::warning::The offline check of the live website did not pass"
 adb shell cmd connectivity airplane-mode disable; sleep 5
 run realPage || echo "::warning::The check on the live website did not pass"
-for i in 1-written 2-section-opened 3-scrolled 4-reopened 5-turned 6-loop 7-notes 8-library 9-offline; do
-  adb pull "/sdcard/Download/$i.png" results/ || true
-done
+adb pull /sdcard/Download/. results/ > /dev/null || true
 exit $own

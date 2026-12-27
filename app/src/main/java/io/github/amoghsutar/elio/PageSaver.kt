@@ -27,9 +27,9 @@ import java.util.concurrent.atomic.AtomicLong
  * Saves a page by loading it once in a WebView nobody sees and keeping every file it asks for.
  * Opening the copy later replays those files, so fonts, layout and scripts behave as they did online.
  */
-class PageSaver(private val context: Context, private val host: FrameLayout, private val copies: File) {
+class PageSaver(private val context: Context, private val host: FrameLayout, private val copies: File, private val covers: Covers) {
 
-    class Saved(val url: String, val title: String, val width: Int)
+    class Saved(val url: String, val title: String, val width: Int, val cover: Boolean)
     class Problem(message: String) : Exception(message)
 
     private val main = Handler(Looper.getMainLooper())
@@ -199,7 +199,20 @@ class PageSaver(private val context: Context, private val host: FrameLayout, pri
             }
         }
 
+        /** The page is complete. Take its cover before letting it go. */
         fun keep(title: String) {
+            val w = web ?: return
+            over = true
+            w.evaluateJavascript("scrollTo({ top: 0, behavior: 'instant' })", null)
+            Covers.ask(w) { addresses ->
+                main.postDelayed({
+                    val picture = runCatching { Covers.picture(w) }.getOrNull()
+                    if (web != null) store(title, addresses, picture)
+                }, 500)
+            }
+        }
+
+        fun store(title: String, addresses: List<String>, picture: android.graphics.Bitmap?) {
             val address = InkStore.pageKey(pageUrl)
             val saved = files.values.toList()
             stop()
@@ -213,7 +226,8 @@ class PageSaver(private val context: Context, private val host: FrameLayout, pri
                     if (target.exists()) check(target.renameTo(old)) { "storage" }
                     if (!folder.renameTo(target)) { old.renameTo(target); error("storage") }
                     old.deleteRecursively()
-                    Saved(address, title, width)
+                    val key = InkStore.nameFor(address)
+                    Saved(address, title, width, covers.download(key, addresses) || picture != null && covers.write(key, picture))
                 }
                 main.post { done(result) }
             }

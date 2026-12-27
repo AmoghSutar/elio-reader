@@ -10,20 +10,22 @@
 <LinearLayout android:id="@+id/reader" android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="@color/paper" android:focusableInTouchMode="true" android:orientation="vertical">
 
-    <LinearLayout android:layout_width="match_parent" android:layout_height="48dp"
+    <LinearLayout android:layout_width="match_parent" android:layout_height="60dp"
         android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="8dp">
-        <ImageButton android:id="@+id/home" style="@style/IconTool" android:src="@drawable/ic_library" android:contentDescription="@string/library" android:tooltipText="@string/library" />
-        <EditText android:id="@+id/address" android:layout_width="0dp" android:layout_height="48dp"
-            android:layout_weight="1" android:autofillHints="" android:hint="@string/address_hint"
-            android:imeOptions="actionGo" android:inputType="textUri" android:selectAllOnFocus="true"
-            android:singleLine="true" android:textSize="15sp" />
+        <ImageButton android:id="@+id/home" style="@style/IconTool" android:src="@drawable/ic_back" android:contentDescription="@string/library" android:tooltipText="@string/library" />
+        <EditText android:id="@+id/address" android:layout_width="0dp" android:layout_height="44dp"
+            android:layout_marginHorizontal="4dp" android:layout_weight="1" android:autofillHints="" android:background="@drawable/field_bg"
+            android:hint="@string/address_hint" android:imeOptions="actionGo" android:inputType="textUri" android:paddingHorizontal="18dp"
+            android:selectAllOnFocus="true" android:singleLine="true" android:textColor="@color/ink" android:textColorHint="@color/soft" android:textSize="15sp" />
         <TextView android:id="@+id/open" style="@style/Tool" android:text="@string/open" />
+        <ImageButton android:id="@+id/night" style="@style/IconTool" android:src="@drawable/ic_moon" android:contentDescription="@string/night_page" android:tooltipText="@string/night_page" />
         <ImageButton android:id="@+id/keep" style="@style/IconTool" android:src="@drawable/ic_save" android:contentDescription="@string/save_offline" android:tooltipText="@string/save_offline" />
     </LinearLayout>
 
-    <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none">
+    <HorizontalScrollView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center_horizontal"
+        android:layout_marginHorizontal="8dp" android:layout_marginBottom="8dp" android:background="@drawable/bar_bg" android:clipToOutline="true" android:scrollbars="none">
         <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="8dp" android:paddingBottom="4dp">
+            android:gravity="center_vertical" android:orientation="horizontal" android:padding="4dp">
             <ImageButton android:id="@+id/pen" style="@style/IconTool" android:src="@drawable/ic_pen" android:contentDescription="@string/pen" android:tooltipText="@string/pen" />
             <ImageButton android:id="@+id/highlighter" style="@style/IconTool" android:src="@drawable/ic_highlighter" android:contentDescription="@string/highlighter" android:tooltipText="@string/highlighter" />
             <ImageButton android:id="@+id/text" style="@style/IconTool" android:src="@drawable/ic_text" android:contentDescription="@string/text" android:tooltipText="@string/text" />
@@ -56,5 +58,7 @@
     </FrameLayout>
 </LinearLayout>
 
-    <include layout="@layout/library" />
+    <!-- Holds the home screen. -->
+    <FrameLayout android:id="@+id/library" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:background="@color/paper" android:clickable="true" android:focusable="true" />
 </FrameLayout>
