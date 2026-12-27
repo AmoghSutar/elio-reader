@@ -106,7 +106,10 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
     private var ignoreTouchUntilUp = false
     private var drag: Drag? = null
     private var fingerDown: Pair<Float, Float>? = null
-    /** Where one finger last changed direction, or null. */
+    /** How far the bar pushes the page down, now and when this touch began. */
+    private val shift get() = (parent as? android.view.View)?.translationY ?: 0f
+    private var heldAt = 0f
+    /** Where on the screen one finger was when the bar last heard from it, or null. */
     private var fingerY: Float? = null
     private val far = 28 * resources.displayMetrics.density
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -147,7 +150,8 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
                     return true
                 }
                 fingerDown = event.x to event.y
-                fingerY = event.y
+                fingerY = event.rawY
+                heldAt = shift
                 if (isPen && tool != Tool.HAND) { startPen(event, index); return true }
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -166,7 +170,7 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
                 live?.let { movePen(it, event); return true }
                 drag?.let { moveNote(it, event); return true }
                 fingerDown?.let { (x, y) -> if (hypot(event.x - x, event.y - y) > slop) fingerDown = null }
-                fingerY?.let { if (kotlin.math.abs(event.y - it) > far) { listener?.onFingerMoved(up = event.y < it); fingerY = event.y } }
+                fingerY?.let { if (kotlin.math.abs(event.rawY - it) > far) { listener?.onFingerMoved(up = event.rawY < it); fingerY = event.rawY } }
             }
             MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
                 live?.let {
@@ -201,6 +205,8 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         }
         // While the pen is down, everything else is a resting palm.
         if (live != null || ignoreTouchUntilUp) return true
+        // The page slides while the bar hides. The browser must not take that for a movement of the finger.
+        event.offsetLocation(0f, shift - heldAt)
         return super.onTouchEvent(event)
     }
 
