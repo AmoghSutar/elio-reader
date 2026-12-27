@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>ELIO</title>
+<script>
+// The access pass comes back in the address. Take it out of there before anything else.
+if (location.hash.length > 1) {
+  const back = new URLSearchParams(location.hash.slice(1));
+  history.replaceState(null, '', location.pathname);
+  if (back.get('access_token') && back.get('state') === sessionStorage.elioState) {
+    sessionStorage.elioToken = back.get('access_token');
+    sessionStorage.elioUntil = Date.now() + 1000 * (back.get('expires_in') - 60);
+    sessionStorage.elioScope = back.get('scope');
+  } else sessionStorage.elioError = back.get('error') || 'state';
+}
+</script>
+<body style="font:18px system-ui;padding:3rem;background:#111;color:#eee">ELIO for your computer is being built.
