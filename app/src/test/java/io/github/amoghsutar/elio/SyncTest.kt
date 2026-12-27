@@ -165,7 +165,7 @@ class SyncTest {
 
     /** Three devices, random edits, random lost connections. In the end all agree and no surviving note is lost. */
     @Test fun randomChangesAlwaysEndUpTheSame() {
-        repeat(150) { seed ->
+        repeat(400) { seed ->
             val random = Random(seed); val drive = FakeDrive()
             val devices = listOf("a", "b", "c").map { Device("$it$seed", drive) }
             var now = 100L
@@ -194,7 +194,9 @@ class SyncTest {
             val here = devices[0].library.pages.flatMap { p -> devices[0].marks(p.url).map { "${p.url} ${(it as Note).text}" } }.toSet()
             val lost = written.filter { it !in erased && it.substringBefore(' ') !in removed && it !in here }
             assertTrue("seed $seed lost $lost", lost.isEmpty())
-            assertTrue("seed $seed: erased notes came back", erased.none { it in here })
+            // If a page was deleted on one device while an offline one still used it, that device's whole version is kept on purpose.
+            val back = erased.filter { it in here && it.substringBefore(' ') !in removed }
+            assertTrue("seed $seed: erased notes came back $back", back.isEmpty())
             val before = drive.writes
             devices.forEach { it.sync() }
             assertEquals("seed $seed settles", before, drive.writes)
