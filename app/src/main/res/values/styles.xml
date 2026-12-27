@@ -2,6 +2,7 @@
 <resources>
     <color name="paper">#FFF8EC</color>
     <color name="ink">#2B2118</color>
+    <color name="night">#121214</color>
     <color name="sun">#F2A51F</color>
     <style name="Theme.Elio" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:colorAccent">@color/sun</item>

@@ -48,6 +48,66 @@ class InkTest {
         assertFalse(h.redo(marks))
     }
 
+    @Test fun mergingNeverLosesNotes() {
+        fun doc(width: Int, vararg names: String) = InkDocument("u", width, names.map { Note(true, 1f, 2f, 0, it) as Mark }.toMutableList())
+        assertEquals(listOf("a", "b", "c"), doc(800, "a", "b").mergedWith(doc(800, "b", "c"))!!.notes.map { it.text })
+        assertNull("different widths cannot be combined", doc(800, "a").mergedWith(doc(400, "b")))
+        assertEquals(400, doc(800).mergedWith(doc(400, "b"))!!.layoutWidth)
+        assertEquals(1, doc(800, "a").mergedWith(doc(400))!!.marks.size)
+    }
+
+    private fun library() = Library(java.io.File(temp.root, "library.json"), java.io.File(temp.root, "pages"))
+
+    @Test fun libraryKeepsEverything() {
+        val a = library()
+        a.categories += "Robots"
+        a.add("https://x.org", 5).apply { title = "X"; favourite = true; status = Status.FINISHED; categories += "Robots"; progress = .4; place = "{\"y\":3}"; savedAt = 9 }
+        a.write(a.toJson())
+        val b = library().apply { load(InkStore(temp.root), 0) }
+        val p = b.find("https://x.org/#part")!!
+        assertEquals(a.toJson(), b.toJson())
+        assertTrue(p.favourite); assertEquals(Status.FINISHED, p.status); assertEquals("{\"y\":3}", p.place)
+        assertNotNull(b.folderFor("https://x.org/"))
+    }
+
+    @Test fun aShortLinkAndItsPageAreOneEntry() {
+        val l = library()
+        val short = l.add("https://t.co/1", 1).apply { categories += "A" }
+        val full = l.add("https://x.org/a", 2)
+        assertSame(full, l.moved(short, "https://x.org/a"))
+        assertEquals(1, l.pages.size)
+        assertSame(full, l.find("https://t.co/1"))
+        assertTrue("A" in full.categories)
+    }
+
+    @Test fun notesFromOlderVersionsAppearAndDamageIsKept() {
+        val ink = InkStore(java.io.File(temp.root, "ink"))
+        ink.save("https://x.org/", InkDocument("https://x.org/", 800, mutableListOf(line())).toJson())
+        java.io.File(temp.root, "library.json").writeText("{broken")
+        val l = library().apply { load(ink, 7) }
+        assertEquals(1, l.find("https://x.org/")!!.notes)
+        assertEquals("{broken", java.io.File(temp.root, "library-damaged-7.json").readText())
+    }
+
+    @Test fun backupRoundTripAddsButNeverReplaces() {
+        val from = temp.newFolder("from"); val to = temp.newFolder("to"); val u = "https://x.org/"
+        val name = InkStore.nameFor(u)
+        fun fill(root: java.io.File, note: String, page: String) {
+            Library(java.io.File(root, "library.json"), java.io.File(root, "pages")).apply { add(u, 1).savedAt = 1; write(toJson()) }
+            InkStore(java.io.File(root, "ink")).save(u, InkDocument(u, 800, mutableListOf(Note(true, 0f, 0f, 0, note))).toJson())
+            java.io.File(root, "pages/$name").mkdirs()
+            java.io.File(root, "pages/$name/index.json").writeText("{}")
+            java.io.File(root, "pages/$name/f1").writeText(page)
+        }
+        fill(from, "old", "old page"); fill(to, "mine", "my page")
+        val zip = java.io.ByteArrayOutputStream().also { Backup(from, temp.newFolder("s1")).write(it) }.toByteArray()
+        val r = Backup(to, temp.newFolder("s2")).restore(zip.inputStream())
+        assertEquals(0, r.notCombined)
+        assertEquals(setOf("mine", "old"), InkStore(java.io.File(to, "ink")).load(u)!!.notes.map { it.text }.toSet())
+        assertEquals("my page", java.io.File(to, "pages/$name/f1").readText())
+        assertThrows(Backup.NotABackup::class.java) { Backup(to, temp.newFolder("s3")).restore("nonsense".byteInputStream()) }
+    }
+
     @Test fun damagedFileIsReportedNotReplaced() {
         val store = InkStore(temp.root)
         store.save("u", "{broken")

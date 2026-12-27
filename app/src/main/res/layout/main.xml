@@ -1,15 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/paper">
+
+    <!-- Pages load here, covered by the rest, while they are being saved. -->
+    <FrameLayout android:id="@+id/workshop" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:importantForAccessibility="noHideDescendants" />
+
+<LinearLayout android:id="@+id/reader" android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="@color/paper" android:focusableInTouchMode="true" android:orientation="vertical">
 
     <LinearLayout android:layout_width="match_parent" android:layout_height="48dp"
         android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="8dp">
+        <ImageButton android:id="@+id/home" style="@style/IconTool" android:src="@drawable/ic_library" android:contentDescription="@string/library" android:tooltipText="@string/library" />
         <EditText android:id="@+id/address" android:layout_width="0dp" android:layout_height="48dp"
             android:layout_weight="1" android:autofillHints="" android:hint="@string/address_hint"
             android:imeOptions="actionGo" android:inputType="textUri" android:selectAllOnFocus="true"
             android:singleLine="true" android:textSize="15sp" />
         <TextView android:id="@+id/open" style="@style/Tool" android:text="@string/open" />
+        <ImageButton android:id="@+id/keep" style="@style/IconTool" android:src="@drawable/ic_save" android:contentDescription="@string/save_offline" android:tooltipText="@string/save_offline" />
     </LinearLayout>
 
     <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none">
@@ -26,9 +35,9 @@
             <ImageButton android:id="@+id/colour2" style="@style/Swatch" android:contentDescription="@string/colour_2" />
             <ImageButton android:id="@+id/colour3" style="@style/Swatch" android:contentDescription="@string/colour_3" />
             <View style="@style/Divider" />
-            <ImageButton android:id="@+id/size1" style="@style/Swatch" android:padding="21dp" android:contentDescription="@string/size_1" android:tooltipText="@string/size_1" />
-            <ImageButton android:id="@+id/size2" style="@style/Swatch" android:padding="18dp" android:contentDescription="@string/size_2" android:tooltipText="@string/size_2" />
-            <ImageButton android:id="@+id/size3" style="@style/Swatch" android:padding="14dp" android:contentDescription="@string/size_3" android:tooltipText="@string/size_3" />
+            <ImageButton android:id="@+id/size1" style="@style/IconTool" android:src="@drawable/ic_size1" android:contentDescription="@string/size_1" android:tooltipText="@string/size_1" />
+            <ImageButton android:id="@+id/size2" style="@style/IconTool" android:src="@drawable/ic_size2" android:contentDescription="@string/size_2" android:tooltipText="@string/size_2" />
+            <ImageButton android:id="@+id/size3" style="@style/IconTool" android:src="@drawable/ic_size3" android:contentDescription="@string/size_3" android:tooltipText="@string/size_3" />
             <View style="@style/Divider" />
             <ImageButton android:id="@+id/undo" style="@style/IconTool" android:src="@drawable/ic_undo" android:contentDescription="@string/undo" android:tooltipText="@string/undo" />
             <ImageButton android:id="@+id/redo" style="@style/IconTool" android:src="@drawable/ic_redo" android:contentDescription="@string/redo" android:tooltipText="@string/redo" />
@@ -46,3 +55,6 @@
         </FrameLayout>
     </FrameLayout>
 </LinearLayout>
+
+    <include layout="@layout/library" />
+</FrameLayout>

@@ -18,6 +18,16 @@
     for (const meta of metas) if (meta.content !== wanted) meta.content = wanted;
   }
 
+  // Saved pages are served by ELIO, so a site's own offline worker would only get in the way.
+  if (navigator.serviceWorker) {
+    const never = new Promise(() => {});
+    Object.defineProperty(navigator, 'serviceWorker', { value: {
+      register: () => never, ready: never, controller: null,
+      getRegistration: async () => undefined, getRegistrations: async () => [],
+      addEventListener() {}, removeEventListener() {}, startMessages() {}
+    } });
+  }
+
   const BLOCKS = 'p,h1,h2,h3,h4,h5,h6,li,blockquote,pre,figcaption,summary,td,dt,dd';
   const textOf = el => el.textContent.trim().replace(/\s+/g, ' ').slice(0, 80);
 
@@ -65,6 +75,43 @@
         const b = index.get(a.n + '|' + a.text);
         return !b ? null : b.visible ? [b.x, b.y] : 'hidden';
       });
+    },
+    // Where the reader is: the paragraph at the top, and how far through the page.
+    where() {
+      const room = document.documentElement.scrollHeight - innerHeight;
+      const a = this.find(innerWidth * 0.3, scrollY + 60);
+      return { y: scrollY, progress: room > 0 ? Math.min(1, scrollY / room) : 1,
+               text: a?.text, n: a?.n, offset: a ? scrollY - a.y : 0 };
+    },
+    // Goes back there, and keeps correcting while the page settles, until the reader touches it.
+    resume(place) {
+      const end = performance.now() + 4000;
+      let touched = false, wanted = null, reached = 0;
+      for (const e of ['touchstart', 'pointerdown', 'wheel', 'keydown'])
+        addEventListener(e, () => { touched = true; }, { once: true, capture: true, passive: true });
+      const go = () => {
+        if (touched || performance.now() > end) return;
+        const at = place.text && this.locate([place])[0];
+        const y = Array.isArray(at) ? at[1] + place.offset : place.y;
+        // The paragraph has not moved but the view has: someone went elsewhere on purpose.
+        if (wanted !== null && Math.abs(y - wanted) < 2 && Math.abs(scrollY - reached) > 2) return;
+        if (Math.abs(scrollY - y) > 2) scrollTo({ top: y, behavior: 'instant' });
+        wanted = y;
+        reached = scrollY;
+        setTimeout(go, 250);
+      };
+      go();
+    },
+    // Used while saving: visits the whole page once, so images that load on demand get loaded.
+    async tour() {
+      for (let i = 0; i < 400; i++) {
+        const before = scrollY;
+        scrollBy({ top: innerHeight * 0.8, behavior: 'instant' });
+        await new Promise(r => setTimeout(r, 70));
+        if (scrollY <= before + 1) break;
+      }
+      for (const img of document.images) if (img.loading === 'lazy') img.loading = 'eager';
+      window.__elioToured = true;
     }
   };
 
@@ -72,7 +119,7 @@
   function layoutChanged() {
     if (queued) return;
     queued = true;
-    requestAnimationFrame(() => { queued = false; ElioApp.layoutChanged(); });
+    requestAnimationFrame(() => { queued = false; window.ElioApp?.layoutChanged(); });
   }
 
   new MutationObserver(lockWidth).observe(document, { childList: true, subtree: true });

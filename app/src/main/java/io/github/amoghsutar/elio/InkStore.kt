@@ -23,14 +23,21 @@ class InkStore(private val folder: File) {
         Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     }
 
-    private fun fileFor(url: String): File {
-        val hash = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
-        return File(folder, hash.take(16).joinToString("") { "%02x".format(it) } + ".json")
-    }
+    fun delete(url: String) { fileFor(url).delete() }
+
+    /** Addresses of all pages with readable ink. */
+    fun all(): List<InkDocument> = folder.listFiles { f -> f.extension == "json" }.orEmpty()
+        .mapNotNull { runCatching { InkDocument.fromJson(it.readText()) }.getOrNull() }
+
+    private fun fileFor(url: String) = File(folder, nameFor(url) + ".json")
 
     companion object {
         /** The same article with a different #section is still the same page. */
-        fun pageKey(url: String) = url.substringBefore('#')
+        fun pageKey(url: String) = url.substringBefore('#').let { if (Regex("https?://[^/]+").matches(it)) "$it/" else it }
+
+        /** A short, safe file name for an address. */
+        fun nameFor(url: String): String = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
+            .take(16).joinToString("") { "%02x".format(it) }
 
         /** Turns what was typed or shared into a web address, or null. */
         fun toAddress(input: String): String? {

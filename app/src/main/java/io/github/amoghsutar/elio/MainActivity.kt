@@ -1,10 +1,10 @@
 package io.github.amoghsutar.elio
 
-import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -17,8 +17,10 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.ArrayAdapter
@@ -32,13 +34,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.ink.authoring.InProgressStrokesView
 import androidx.webkit.ScriptHandler
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -47,14 +48,15 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
-class MainActivity : ComponentActivity(), InkWebView.Listener {
+class MainActivity : ComponentActivity(), InkWebView.Listener, LibraryScreen.Actions {
 
     lateinit var web: InkWebView
         private set
     private lateinit var address: EditText
     private lateinit var store: InkStore
     private val main = Handler(Looper.getMainLooper())
-    private val saver = Executors.newSingleThreadExecutor()
+    /** Everything that touches files runs here, in order. */
+    private val disk = Executors.newSingleThreadExecutor()
     private val history = History()
     private val erasing = mutableListOf<InkStroke>()
     private var script: ScriptHandler? = null
@@ -64,6 +66,21 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     var document: InkDocument? = null
         private set
     private var key: String? = null
+
+    lateinit var library: Library
+        private set
+    lateinit var screen: LibraryScreen
+        private set
+    private lateinit var pageSaver: PageSaver
+    private val queue = ArrayDeque<Page>()
+    private var saving: Page? = null
+    private val rememberPlace = Runnable { rememberPlace() }
+    /** The offline copy that answers the current page's requests. Used by WebView's own threads. */
+    @Volatile private var serving: OfflineCopy? = null
+    private var resumeAt: String? = null
+
+    private val createBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { it?.let(::writeBackup) }
+    private val openBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(::readBackup) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,44 +97,207 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         address = findViewById(R.id.address)
         setUpPage()
         setUpTools()
-        onBackPressedDispatcher.addCallback(this) { if (web.canGoBack()) web.goBack() else finish() }
-
-        val start = addressFrom(intent) ?: getPreferences(MODE_PRIVATE).getString(LAST, null) ?: FIRST_PAGE
+        val copies = File(filesDir, "pages")
+        library = Library(File(filesDir, "library.json"), copies).apply { load(store, System.currentTimeMillis()) }
+        pageSaver = PageSaver(this, findViewById(R.id.workshop), copies)
+        screen = LibraryScreen(this, library, this)
+        showLibrary()
+        onBackPressedDispatcher.addCallback(this) {
+            when {
+                inLibrary -> finish()
+                web.canGoBack() -> web.goBack()
+                else -> showLibrary()
+            }
+        }
         // Wait for the first layout: the page width is needed before loading.
-        web.post { open(start) }
+        val before = savedInstanceState?.getString(OPEN_PAGE)
+        web.post { if (savedInstanceState == null) handle(intent) else before?.let(::open) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        addressFrom(intent)?.let(::open)
+        handle(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (!inLibrary) outState.putString(OPEN_PAGE, key)
+    }
+
+    override fun onStop() {
+        rememberPlace()
+        super.onStop()
     }
 
     override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
+        pageSaver.close()
         web.destroy()
-        saver.shutdown()
+        disk.shutdown()
         super.onDestroy()
     }
 
-    private fun addressFrom(intent: Intent): String? =
-        intent.getStringExtra(Intent.EXTRA_TEXT)?.let(InkStore::toAddress)
+    /** A link shared from another app gets a choice. */
+    private fun handle(intent: Intent) {
+        val url = intent.getStringExtra(Intent.EXTRA_TEXT)?.let(InkStore::toAddress) ?: return
+        if (intent.action == Intent.ACTION_SEND) offerLink(url) else open(url)
+    }
+
+    /** Late answers from a page can arrive after the screen has closed. */
+    private fun onDisk(work: () -> Unit) { if (!disk.isShutdown) disk.execute(work) }
+
+    // ---- the library ----
+
+    val inLibrary get() = findViewById<View>(R.id.library).visibility == View.VISIBLE
+
+    private fun showLibrary() {
+        rememberPlace()
+        screen.refresh()
+        findViewById<View>(R.id.library).visibility = View.VISIBLE
+        findViewById<View>(R.id.reader).visibility = View.INVISIBLE      // keeps its size, stops drawing
+    }
+
+    private fun showReader() {
+        findViewById<View>(R.id.library).visibility = View.GONE
+        findViewById<View>(R.id.reader).visibility = View.VISIBLE
+    }
+
+    override fun offerLink(url: String) {
+        AlertDialog.Builder(this).setTitle(url)
+            .setPositiveButton(R.string.save_later) { _, _ ->
+                saveOffline(library.add(url, System.currentTimeMillis()))
+                if (!inLibrary) toast(getString(R.string.save_later))
+            }
+            .setNeutralButton(R.string.open_now) { _, _ -> open(url) }
+            .show()
+    }
+
+    override fun openPage(url: String) = open(url)
+
+    override fun isWaiting(page: Page) = page === saving || page in queue
+
+    override fun libraryChanged() {
+        library.changed()
+        val json = library.toJson()
+        onDisk {
+            try { library.write(json) } catch (e: Exception) { main.post { toast(getString(R.string.save_failed, e.message)) } }
+        }
+        findViewById<View>(R.id.keep).isSelected = key?.let(library::find)?.savedAt?.let { it > 0 } == true
+        if (inLibrary) screen.refresh()
+    }
+
+    override fun saveOffline(page: Page) {
+        if (!isWaiting(page)) queue += page
+        libraryChanged()
+        saveNext()
+    }
+
+    private fun saveNext() {
+        if (saving != null) return
+        val page = queue.removeFirstOrNull() ?: return
+        saving = page
+        val strip = findViewById<TextView>(R.id.progress)
+        fun progress(files: Int) {
+            strip.visibility = View.VISIBLE
+            strip.text = getString(R.string.saving, page.name, files)
+        }
+        progress(0)
+        val width = widthFor(page.url)
+        pageSaver.save(page.url, width, script(width), ::progress) { result ->
+            saving = null
+            strip.visibility = View.GONE
+            result.onSuccess { saved ->
+                // It may have been removed from the library in the meantime.
+                if (page in library.pages) library.moved(page, saved.url).apply {
+                    if (saved.title.isNotBlank()) title = saved.title
+                    savedAt = System.currentTimeMillis()
+                    this.width = saved.width
+                    toast(getString(R.string.saved, name))
+                } else onDisk { copyFolder(saved.url).deleteRecursively() }
+            }.onFailure { toast(getString(R.string.save_page_failed, page.name, it.message)) }
+            libraryChanged()
+            saveNext()
+        }
+    }
+
+    private fun copyFolder(url: String) = File(filesDir, "pages/${InkStore.nameFor(url)}")
+
+    override fun remove(page: Page) {
+        library.pages -= page
+        queue -= page
+        if (key == page.url) closePage()
+        libraryChanged()
+        onDisk {
+            store.delete(page.url)
+            copyFolder(page.url).deleteRecursively()
+        }
+    }
+
+    /** Forgets the open page, so nothing in memory can overwrite the files. */
+    private fun closePage() {
+        main.removeCallbacks(rememberPlace)
+        key = null
+        document = null
+        serving = null
+        web.loadUrl("about:blank")
+        refresh()
+    }
+
+    override fun backUp() = createBackup.launch("ELIO backup ${java.time.LocalDate.now()}.zip")
+    override fun restore() = openBackup.launch(arrayOf("application/zip", "application/octet-stream"))
+
+    private fun backup() = Backup(filesDir, File(cacheDir, "restore"))
+
+    fun writeBackup(to: Uri) = onDisk {
+        val result = runCatching { contentResolver.openOutputStream(to, "wt")!!.use { backup().write(it) } }
+        main.post { toast(result.fold({ getString(R.string.backed_up) }, { getString(R.string.backup_failed, it.message) })) }
+    }
+
+    fun readBackup(from: Uri) {
+        closePage()
+        onDisk {
+            val result = runCatching { contentResolver.openInputStream(from)!!.use { backup().restore(it) } }
+            main.post {
+                result.onSuccess { restored ->
+                    library.include(restored.library) { url -> copyFolder(url).exists() }
+                    for (p in library.pages) p.notes = runCatching { store.load(p.url)?.marks?.size }.getOrNull() ?: p.notes
+                    libraryChanged()
+                    toast(if (restored.notCombined == 0) getString(R.string.restored) else getString(R.string.restored_partly, restored.notCombined))
+                }.onFailure {
+                    toast(getString(R.string.backup_failed, if (it is Backup.NotABackup) getString(R.string.not_a_backup) else it.message))
+                }
+            }
+        }
+    }
+
+    // ---- where the reader stopped ----
+
+    override fun onScrolled() {
+        main.removeCallbacks(rememberPlace)
+        main.postDelayed(rememberPlace, 700)
+    }
+
+    private fun rememberPlace() {
+        main.removeCallbacks(rememberPlace)
+        val page = key?.let(library::find) ?: return
+        if (inLibrary || resumeAt != null) return
+        val at = key
+        web.evaluateJavascript("window.__elio && document.body ? __elio.where() : null") { result ->
+            val place = JSONTokener(result).nextValue() as? JSONObject ?: return@evaluateJavascript
+            if (key != at || isDestroyed) return@evaluateJavascript
+            page.place = place.toString()
+            page.progress = place.optDouble("progress", page.progress)
+            libraryChanged()
+        }
+    }
 
     // ---- the page ----
 
-    @SuppressLint("SetJavaScriptEnabled")
     private fun setUpPage() {
         val wetInk = InProgressStrokesView(this)
         web = InkWebView(this, wetInk)
         web.listener = this
-        web.settings.apply {
-            javaScriptEnabled = true      // needed for charts and scroll effects
-            domStorageEnabled = true
-            useWideViewPort = true
-            loadWithOverviewMode = true
-            builtInZoomControls = true
-            displayZoomControls = false
-            allowFileAccess = false
-            allowContentAccess = false
-        }
+        PageSaver.setUp(web)
         // The page can only say "my layout changed". It gets no access to ink or files.
         web.addJavascriptInterface(object {
             @JavascriptInterface
@@ -125,12 +305,28 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         }, "ElioApp")
         web.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) = showInkFor(url)
-            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) = showInkFor(url)
+            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                if (clearHistoryOnce) { view.clearHistory(); clearHistoryOnce = false }
+                showInkFor(url)
+            }
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val url = request.url.toString()
+                if (request.isForMainFrame) serving = library.folderFor(url)?.let { runCatching { OfflineCopy(it) }.getOrNull() }
+                return if (request.method == "GET") serving?.respond(url) else null
+            }
+            override fun onPageFinished(view: WebView, url: String) {
+                named(url, view.title)
+                resumeAt?.let { view.evaluateJavascript("window.__elio?.resume($it)", null) }
+                resumeAt = null
+            }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                 request.url.scheme != "https" && request.url.scheme != "http"
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) toast(getString(R.string.load_failed, error.description))
             }
+        }
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onReceivedTitle(view: WebView, title: String?) = named(view.url, title)
         }
         findViewById<FrameLayout>(R.id.page).apply {
             addView(web, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -138,20 +334,43 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         }
     }
 
-    fun open(url: String) {
-        val viewWidth = (web.width / resources.displayMetrics.density).roundToInt()
-        // A page keeps the width it was first opened with, even after the screen is turned.
-        val width = runCatching { store.load(InkStore.pageKey(url)) }.getOrNull()?.layoutWidth ?: viewWidth
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            val source = assets.open("elio.js").bufferedReader().use { it.readText() }
-                .replace("__WIDTH__", width.toString())
-                .replace("__SCALE__", String.format(Locale.ROOT, "%.4f", viewWidth.toFloat() / width))
-            script?.remove()
-            script = WebViewCompat.addDocumentStartJavaScript(web, source, setOf("*"))
-        }
-        layoutWidth = width
-        web.loadUrl(url)
+    private fun named(url: String?, title: String?) {
+        val page = url?.let(library::find) ?: return
+        if (title.isNullOrBlank() || title == page.title || title.startsWith("http")) return
+        page.title = title
+        libraryChanged()
     }
+
+    private fun viewWidth() = (web.width / resources.displayMetrics.density).roundToInt()
+
+    /** A page keeps the width it was first opened with, even after the screen is turned. */
+    private fun widthFor(url: String): Int = runCatching { store.load(InkStore.pageKey(url)) }.getOrNull()?.layoutWidth
+        ?: library.find(url)?.width?.takeIf { it > 0 } ?: viewWidth()
+
+    private fun script(width: Int) = assets.open("elio.js").bufferedReader().use { it.readText() }
+        .replace("__WIDTH__", width.toString())
+        .replace("__SCALE__", String.format(Locale.ROOT, "%.4f", viewWidth().toFloat() / width))
+
+    fun open(url: String) {
+        rememberPlace()
+        val target = library.find(url)?.url ?: url
+        if (InkStore.pageKey(target) == key) {      // still open behind the library
+            library.find(target)?.opened = System.currentTimeMillis()
+            showReader()
+            libraryChanged()
+            return
+        }
+        val width = widthFor(target)
+        script?.remove()
+        script = PageSaver.inject(web, script(width))
+        layoutWidth = width
+        showReader()
+        // Back should lead to the library, not to the page that was open before.
+        clearHistoryOnce = true
+        web.loadUrl(target)
+    }
+
+    private var clearHistoryOnce = false
 
     private var layoutWidth = 0
 
@@ -163,7 +382,13 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         key = newKey
         history.clear()
         erasing.clear()
-        getPreferences(MODE_PRIVATE).edit().putString(LAST, url).apply()
+        val page = library.find(newKey)
+        resumeAt = page?.place
+        if (page != null) {
+            page.opened = System.currentTimeMillis()
+            if (page.status == Status.TO_READ) page.status = Status.READING
+        }
+        libraryChanged()
         document = try {
             store.load(newKey) ?: InkDocument(newKey, layoutWidth)
         } catch (e: Exception) {
@@ -187,6 +412,22 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         refresh()
         save()
         added.filter { it.anchor == null }.forEach { attach(doc, it) }
+        // Notes are worth little without the page, so the first one also saves the page.
+        if (library.find(doc.url) == null) keepOpenPage()
+    }
+
+    /** Puts the open page into the library and saves it, or updates its copy. */
+    private fun keepOpenPage() {
+        val url = key ?: return
+        val now = System.currentTimeMillis()
+        val page = library.add(url, now).apply {
+            opened = now
+            if (status == Status.TO_READ) status = Status.READING
+            notes = document?.marks?.size ?: 0
+        }
+        named(url, web.title)
+        saveOffline(page)
+        rememberPlace()
     }
 
     /** Remembers which paragraph a new mark belongs to. */
@@ -334,7 +575,8 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     private fun save() {
         val doc = document ?: return
         val json = doc.toJson()
-        saver.execute {
+        library.find(doc.url)?.let { if (it.notes != doc.marks.size) { it.notes = doc.marks.size; libraryChanged() } }
+        onDisk {
             try {
                 store.save(doc.url, json)
             } catch (e: Exception) {
@@ -369,7 +611,6 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             }
             sizes.forEachIndexed { i, id ->
                 findViewById<ImageButton>(id).apply {
-                    setColorFilter(getColor(R.color.ink))
                     isEnabled = sized
                     alpha = if (sized) 1f else 0.3f
                     isSelected = sized && if (marker) web.highlighterSize == HIGHLIGHTER_SIZES[i] else web.penSize == PEN_SIZES[i]
@@ -395,6 +636,8 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             panel.visibility = if (open) View.VISIBLE else View.GONE
             it.isSelected = open
         }
+        findViewById<View>(R.id.home).setOnClickListener { showLibrary() }
+        findViewById<View>(R.id.keep).setOnClickListener { keepOpenPage() }
         findViewById<View>(R.id.open).setOnClickListener { openTyped() }
         address.setOnEditorActionListener { _, _, _ -> openTyped(); true }
     }
@@ -409,8 +652,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     companion object {
-        const val FIRST_PAGE = "https://ai-2027.com/"
-        private const val LAST = "last_page"
+        private const val OPEN_PAGE = "open_page"
         val PEN_COLOURS = intArrayOf(0xFF1A1A1A.toInt(), 0xFF1F4FD8.toInt(), 0xFFD0281E.toInt())
         val HIGHLIGHTER_COLOURS = intArrayOf(0xFFFFE95C.toInt(), 0xFFB4F0A0.toInt(), 0xFFFFBCD6.toInt())
         val PEN_SIZES = floatArrayOf(1.6f, 2.6f, 4.5f)
