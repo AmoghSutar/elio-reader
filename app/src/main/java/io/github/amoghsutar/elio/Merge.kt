@@ -13,7 +13,9 @@ object Merge {
         val a = mine.toSet()
         val b = theirs.toSet()
         val old = base.orEmpty()
-        return mine.filter { it in b || it !in old } + theirs.filter { it !in a && it !in old }
+        val all = mine.filter { it in b || it !in old } + theirs.filter { it !in a && it !in old }
+        // Same content: take their order too, or two devices would keep correcting each other.
+        return if (all.toSet() == b) theirs.distinct() else all
     }
 
     fun ink(base: InkDocument?, mine: InkDocument, theirs: InkDocument): InkDocument {
@@ -21,7 +23,12 @@ object Merge {
         val a = LinkedHashMap<String, Mark>().apply { mine.marks.forEach { put(InkDocument.identity(it), it) } }
         val b = LinkedHashMap<String, Mark>().apply { theirs.marks.forEach { put(InkDocument.identity(it), it) } }
         // The anchor may arrive a moment after the stroke. Keep whichever side has it.
-        val marks = sets(old, a.keys, b.keys).map { k -> a[k]?.takeIf { it.anchor != null } ?: b[k] ?: a.getValue(k) }
+        val marks = sets(old, a.keys, b.keys).map { k ->
+            val x = a[k]
+            val y = b[k]
+            if (x == null) y!! else if (y == null || y.anchor == null) x
+            else if (x.anchor == null || x.anchor.toString() > y.anchor.toString()) y else x
+        }
         val width = when {
             mine.layoutWidth == theirs.layoutWidth -> mine.layoutWidth
             base != null && mine.layoutWidth == base.layoutWidth -> theirs.layoutWidth
