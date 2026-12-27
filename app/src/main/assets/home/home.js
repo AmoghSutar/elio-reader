@@ -49,7 +49,7 @@ function cover(item, big) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), h = hash(item.url);
   s.setAttribute('class', 'art'); s.setAttribute('viewBox', '0 0 400 300'); s.setAttribute('preserveAspectRatio', 'xMidYMid slice');
   const shape = (d, o) => { const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', d); p.setAttribute('fill', '#121214'); p.setAttribute('fill-opacity', o); s.append(p); };
-  const x = 200 + h % 160, y = 20 + (h >> 4) % 90, r = 90 + (h >> 8) % 60;
+  const x = 200 + h % 160, y = 96 + (h >> 4) % 40, r = 80 + (h >> 8) % 40;
   if (h % 3 === 0) { shape(`M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`, .12); shape(`M${x - r / 2} ${y}a${r / 2} ${r / 2} 0 1 0 ${r} 0a${r / 2} ${r / 2} 0 1 0 ${-r} 0`, .88); }
   else if (h % 3 === 1) for (let i = 0; i < 4; i++) shape(`M${60 + i * 90 + h % 40} -20l70 0l-190 340l-70 0Z`, i % 2 ? .12 : .06);
   else { shape(`M400 0V${r + 60}A${r + 60} ${r + 60} 0 0 1 ${340 - r} 0Z`, .88); shape(`M400 0V${r + 120}A${r + 120} ${r + 120} 0 0 1 ${280 - r} 0Z`, .1); }

@@ -705,8 +705,12 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             R.id.comment to Tool.COMMENT, R.id.eraser to Tool.ERASER, R.id.hand to Tool.HAND)
         val swatches = listOf(R.id.colour1, R.id.colour2, R.id.colour3)
         val sizes = listOf(R.id.size1, R.id.size2, R.id.size3)
-        web.penColor = PEN_COLOURS[1]
-        web.highlighterColor = HIGHLIGHTER_COLOURS[0]
+        web.penColor = settings.getInt("pen_colour", PEN_COLOURS[1])
+        web.penSize = settings.getFloat("pen_size", PEN_SIZES[1])
+        web.highlighterColor = settings.getInt("highlighter_colour", HIGHLIGHTER_COLOURS[0])
+        web.highlighterSize = settings.getFloat("highlighter_size", HIGHLIGHTER_SIZES[1])
+        fun remember() = settings.edit().putInt("pen_colour", web.penColor).putFloat("pen_size", web.penSize)
+            .putInt("highlighter_colour", web.highlighterColor).putFloat("highlighter_size", web.highlighterSize).apply()
 
         fun show() {
             val marker = web.tool == Tool.HIGHLIGHTER
@@ -733,10 +737,12 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         tools.forEach { (id, tool) -> findViewById<View>(id).setOnClickListener { web.tool = tool; show() } }
         swatches.forEachIndexed { i, id -> findViewById<View>(id).setOnClickListener {
             if (web.tool == Tool.HIGHLIGHTER) web.highlighterColor = HIGHLIGHTER_COLOURS[i] else web.penColor = PEN_COLOURS[i]
+            remember()
             show()
         } }
         sizes.forEachIndexed { i, id -> findViewById<View>(id).setOnClickListener {
             if (web.tool == Tool.HIGHLIGHTER) web.highlighterSize = HIGHLIGHTER_SIZES[i] else web.penSize = PEN_SIZES[i]
+            remember()
             show()
         } }
         show()
