@@ -189,6 +189,9 @@
       }
     }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
 
+    // A picture that was never saved leaves its space empty, without the broken picture sign.
+    addEventListener('error', e => { if (e.target instanceof HTMLImageElement) e.target.style.setProperty('opacity', '0', 'important'); }, true);
+    addEventListener('load', e => { if (e.target instanceof HTMLImageElement) e.target.style.removeProperty('opacity'); }, true);
     addEventListener('DOMContentLoaded', () => {
       layer.begin();
       if (m.place) __elio.resume(m.place);
