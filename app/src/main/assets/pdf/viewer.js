@@ -1,6 +1,6 @@
 // Shows one PDF as a single long page, always 900 units wide, so ink stays where it was drawn on every device.
-import * as pdfjs from '/pdf.mjs';
-pdfjs.GlobalWorkerOptions.workerSrc = '/worker.mjs';
+import * as pdfjs from './pdf.mjs';
+pdfjs.GlobalWorkerOptions.workerSrc = new URL('./worker.mjs', import.meta.url).href;
 
 const WIDTH = 900, KEEP = 6;             // pages kept drawn around the visible ones
 const box = document.getElementById('pages'), where = document.getElementById('where');
@@ -9,8 +9,9 @@ const pages = [];                        // { el, page, width, height, scale, ta
 function say(text) { const m = document.getElementById('message'); m.textContent = text; m.hidden = false; }
 
 async function open() {
-  const data = await (await fetch('/file.pdf')).arrayBuffer();
-  const task = pdfjs.getDocument({ data, cMapUrl: '/cmaps/', cMapPacked: true, standardFontDataUrl: '/standard_fonts/', useWorkerFetch: false, isEvalSupported: false });
+  const data = await (window.__elioFile || fetch('/file.pdf').then(r => r.arrayBuffer()));
+  if (window.__elioWorker) pdfjs.GlobalWorkerOptions.workerPort = await window.__elioWorker;
+  const task = pdfjs.getDocument({ data, cMapUrl: new URL('./cmaps/', import.meta.url).href, cMapPacked: true, standardFontDataUrl: new URL('./standard_fonts/', import.meta.url).href, useWorkerFetch: false, isEvalSupported: false });
   let tries = 0;
   task.onPassword = (use, reason) => {
     const word = prompt(tries++ ? 'That password is not right. Try again:' : 'This PDF is protected. Password:');
@@ -38,6 +39,7 @@ async function open() {
     if (n >= 1 && n <= pages.length) scrollTo(0, window.__elioTops[n - 1]);
   });
   window.__elioGo = dest => go(pdf, dest);
+  window.__elioLook = later;
   look();
   window.ElioApp?.layoutChanged();
 }
@@ -62,7 +64,7 @@ function count() {
 function look() {
   count();
   const [a, b] = visible();
-  const sharp = Math.min(devicePixelRatio * visualViewport.scale, 6);
+  const sharp = Math.min(devicePixelRatio * visualViewport.scale * (window.__elioZoom || 1), 6);
   pages.forEach((p, i) => { if ((i < a - KEEP || i > b + KEEP) && p.scale) clear(p); });
   const order = []; for (let i = a; i <= b; i++) order.push(i); order.push(b + 1, a - 1, b + 2);
   run(order.filter(i => pages[i]).map(i => [pages[i], i >= a && i <= b ? sharp : Math.min(sharp, 2)]));

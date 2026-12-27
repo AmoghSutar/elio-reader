@@ -1,0 +1,29 @@
+/* What a computer needs on top of the app's own look. */
+button, .card .open, .hero, .group { cursor: pointer; }
+span.star { pointer-events: none; }
+.card .open:hover .cover, .hero:hover { filter: brightness(1.06); }
+#start { padding: 22vh 0; text-align: center; color: var(--soft); font-size: 19px; }
+#welcome a.big { display: grid; place-items: center; color: inherit; }
+#welcome .ways { cursor: default; }
+
+#reader { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--bg); }
+#reader nav { display: flex; align-items: center; gap: 4px; padding: 8px 14px; background: var(--card); flex: none; }
+#reader nav button, #reader nav a { min-width: 44px; height: 44px; border-radius: 22px; display: grid; place-items: center; color: var(--text); }
+#reader nav button:hover, #reader nav a:hover { background: var(--raised); }
+#reader nav a:focus-visible { outline: 3px solid var(--violet); outline-offset: 2px; }
+#reader nav button[aria-pressed=true] { background: var(--lime); color: var(--night); }
+#title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 12px; font-weight: 600; }
+#size { width: 64px; font-variant-numeric: tabular-nums; font-size: 15px; }
+#stage { position: relative; flex: 1; min-height: 0; overflow: auto hidden; }
+#paper { position: relative; margin: 0 auto; height: 100%; }
+#paper iframe { position: absolute; left: 0; top: 0; border: 0; background: #fff; transform-origin: 0 0; }
+#paper iframe.old { visibility: hidden; }
+#paper.night { filter: invert(.93) hue-rotate(180deg); }
+#note { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 18px; padding: 24px; text-align: center; background: var(--bg); color: var(--soft); font-size: 18px; }
+#note h2 { font-size: 30px; color: var(--text); } #note p { max-width: 44ch; }
+#note a, #note button, #link a { background: var(--lime); color: var(--night); border-radius: 22px; padding: 12px 24px; font-weight: 700; text-decoration: none; }
+#track { position: absolute; right: 0; top: 60px; bottom: 0; width: 14px; }
+#track i { position: absolute; right: 3px; width: 8px; min-height: 40px; border-radius: 4px; background: rgb(128 128 134 / .55); }
+#track:hover i, #track.held i { background: rgb(128 128 134 / .9); width: 10px; right: 2px; }
+#link { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; max-width: min(92vw, 820px); padding: 10px 10px 10px 22px; border-radius: 32px; background: var(--night); color: #F7F5F0; box-shadow: var(--shadow); }
+#link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #link a { flex: none; }

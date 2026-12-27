@@ -102,8 +102,8 @@ function card(item, i) {
     el('button', { className: 'open', on: () => { if (!held) act('open', { url: item.url }); } }, cover(item),
       el('h3', {}, item.name),
       el('p', { className: 'meta' }, ...groups.map(g => el('i', { hue: g.colour, title: g.name })), words || 'offline')),
-    el('button', { className: 'star' + (item.favourite ? ' on' : ''), ariaLabel: 'Favourite', ariaPressed: String(item.favourite), on: () => act('favourite', { url: item.url }) }, icon('star')),
-    el('button', { className: 'more', ariaLabel: 'More', on: () => itemSheet(item.url) }, icon('more')));
+    state.viewOnly ? (item.favourite ? el('span', { className: 'star on', title: 'Favourite' }, icon('star')) : null) : el('button', { className: 'star' + (item.favourite ? ' on' : ''), ariaLabel: 'Favourite', ariaPressed: String(item.favourite), on: () => act('favourite', { url: item.url }) }, icon('star')),
+    state.viewOnly ? null : el('button', { className: 'more', ariaLabel: 'More', on: () => itemSheet(item.url) }, icon('more')));
   c.style.setProperty('--i', i);
   c.dataset.url = item.url;
   return c;
@@ -114,10 +114,10 @@ let held = false, press = 0;
 addEventListener('pointerdown', e => {
   held = false; clearTimeout(press);
   const c = e.target.closest('.card, .group');
-  if (c) press = setTimeout(() => { held = true; c.dataset.url ? itemSheet(c.dataset.url) : c.dataset.group && groupSheet(c.dataset.group); }, 480);
+  if (c && !state?.viewOnly) press = setTimeout(() => { held = true; c.dataset.url ? itemSheet(c.dataset.url) : c.dataset.group && groupSheet(c.dataset.group); }, 480);
 });
 for (const e of ['pointerup', 'pointercancel', 'scroll']) addEventListener(e, () => clearTimeout(press), true);
-addEventListener('contextmenu', e => { if (e.target.tagName !== 'INPUT') e.preventDefault(); });
+addEventListener('contextmenu', e => { if (e.target.tagName !== 'INPUT' && !state?.viewOnly) e.preventDefault(); });
 
 const address = text => { const t = text.trim(), m = t.match(/https?:\/\/\S+/); return m ? m[0] : /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(t) ? 'https://' + t : null; };
 
@@ -138,7 +138,7 @@ function draw(fresh = false) {
   const last = items.find(i => i.opened && i.status !== 'FINISHED');
 
   if (!items.length) {
-    main.append(el('div', { className: 'empty' }, loop('big'), el('h2', {}, 'Nothing here yet'), el('p', {}, 'Tap + to paste a link or import a file. You can also share a page to ELIO from any app.')));
+    main.append(el('div', { className: 'empty' }, loop('big'), el('h2', {}, 'Nothing here yet'), el('p', {}, state.viewOnly ? 'Pages and files you add in ELIO on your phone or tablet show up here after they sync.' : 'Tap + to paste a link or import a file. You can also share a page to ELIO from any app.')));
   } else {
     if (last && tab === 'all' && !group && !words.length) main.append(el('section', { className: 'block' },
       el('button', { className: 'hero', on: () => act('open', { url: last.url }) },
@@ -149,13 +149,13 @@ function draw(fresh = false) {
       el('div', { className: 'groups' + (group ? ' picked' : '') },
         ...state.groups.map(g => { const b = el('button', { className: 'group' + (group === g.name ? ' on' : ''), hue: g.colour, ariaPressed: String(group === g.name), on: () => { if (!held) { group = group === g.name ? null : g.name; draw(true); } } },
           wall(wallOf(g)), el('b', {}, g.name), el('span', {}, plural(state.items.filter(i => i.groups.includes(g.name)).length, 'item'))); b.dataset.group = g.name; return b; }),
-        el('button', { className: 'group new', on: () => editGroup() }, el('b', {}, 'New group'), icon('group')))));
+        state.viewOnly ? '' : el('button', { className: 'group new', on: () => editGroup() }, el('b', {}, 'New group'), icon('group')))));
     main.querySelector('.groups').scrollLeft = strip;
     main.append(el('section', { className: 'block' },
-      el('div', { className: 'head' }, el('h2', {}, group || 'Library'), group ? el('button', { on: () => groupSheet(group) }, 'Edit group') : null),
+      el('div', { className: 'head' }, el('h2', {}, group || 'Library'), group && !state.viewOnly ? el('button', { on: () => groupSheet(group) }, 'Edit group') : null),
       el('div', { className: 'tabs' }, ...Object.entries(TABS).map(([k, [name]]) => el('button', { className: k === tab ? 'on' : '', ariaPressed: String(k === tab), on: () => { tab = k; draw(true); } }, name))),
       seen.length ? el('div', { className: 'grid' }, ...seen.map(card))
-        : el('div', { className: 'empty' }, el('h2', {}, words.length ? 'No match' : 'Nothing here yet'), el('p', {}, words.length ? 'Try fewer or other words.' : group ? 'Open the menu on any item and choose Groups to add it here.' : 'Items appear here as you sort them.'))));
+        : el('div', { className: 'empty' }, el('h2', {}, words.length ? 'No match' : 'Nothing here yet'), el('p', {}, words.length ? 'Try fewer or other words.' : group && !state.viewOnly ? 'Open the menu on any item and choose Groups to add it here.' : 'Items appear here as you sort them.'))));
   }
 }
 
@@ -260,19 +260,19 @@ function avatar() {
 }
 function settings() {
   sheet(() => [el('h2', {}, 'Settings'),
-    el('button', { className: 'row me', on: avatar }, face(state.profile), el('span', {}, state.profile ? 'Change your avatar' : 'Choose an avatar', el('small', {}, state.account ? 'The same on all your devices' : 'Any emoji you like'))),
+    !state.viewOnly && el('button', { className: 'row me', on: avatar }, face(state.profile), el('span', {}, state.profile ? 'Change your avatar' : 'Choose an avatar', el('small', {}, state.account ? 'The same on all your devices' : 'Any emoji you like'))),
     el('h4', {}, 'Look'), choice({ dark: 'Dark', light: 'Light', system: 'Like device' }, state.theme, theme => act('theme', { theme })),
     state.can.sync && el('h4', {}, 'Google Drive'),
     ...(!state.can.sync ? [] : state.account
       ? [el('div', { className: 'row' }, icon('cloud'), el('span', {}, state.account.email, el('small', {}, state.account.space || ''))),
-        row(state.sync.busy ? 'Syncing…' : 'Sync now', 'sync', () => act('sync'), state.sync.text),
-        row('Sign out', 'out', () => act('signOut'), 'Your library stays on this device')]
+        row(state.sync.busy ? 'Syncing…' : state.viewOnly ? 'Look for changes' : 'Sync now', 'sync', () => act('sync'), state.sync.text),
+        row('Sign out', 'out', () => act('signOut'), state.viewOnly ? 'Forgets your library on this computer. Your devices keep it' : 'Your library stays on this device')]
       : [row('Continue with Google', 'cloud', () => act('signIn'), state.sync.text || 'Keeps your library the same on all your devices')]),
-    el('h4', {}, 'Backup'),
+    ...(state.viewOnly ? [] : [el('h4', {}, 'Backup'),
     row('Back up to a file', 'box', () => { act('backUp'); close(); }), row('Restore from a backup', 'save', () => { act('restore'); close(); }, 'Adds to your library and deletes nothing'),
     el('h4', {}, 'ELIO ' + state.version),
     state.update.version ? row('Update to ' + state.update.version, 'save', () => act('update'), state.update.text || 'Your library and notes stay as they are')
-      : row('Look for a new version', 'sync', () => act('lookForUpdate'), state.update.text)]);
+      : row('Look for a new version', 'sync', () => act('lookForUpdate'), state.update.text)])]);
 }
 /** The strip above everything when a newer ELIO exists. */
 function updateStrip() {
@@ -288,9 +288,9 @@ function welcome(show) {
   const w = $('welcome');
   if (show === !w.hidden) return;
   w.hidden = !show;
-  if (show) w.replaceChildren(loop('mark'), el('div', {}, el('h1', {}, 'Read it. Mark it. Keep it.'), el('p', {}, 'Save web pages and files, write on them with your pen, and pick up on any device.')),
+  if (show) w.replaceChildren(loop('mark'), el('div', {}, el('h1', {}, 'Read it. Mark it. Keep it.'), el('p', {}, state.viewOnly ? 'Your ELIO library on your computer, with everything you wrote on it. Sign in with the Google account you use on your phone or tablet.' : 'Save web pages and files, write on them with your pen, and pick up on any device.')),
     el('div', { className: 'ways' }, state.can.sync && el('button', { className: 'big main', on: () => act('signIn') }, 'Continue with Google'),
-      el('button', { className: 'big' + (state.can.sync ? '' : ' main'), on: () => act('skipWelcome') }, state.can.sync ? 'Use without an account' : 'Start reading')));
+      state.viewOnly ? el('a', { className: 'big', href: '../', style: 'text-decoration:none' }, 'What is ELIO?') : el('button', { className: 'big' + (state.can.sync ? '' : ' main'), on: () => act('skipWelcome') }, state.can.sync ? 'Use without an account' : 'Start reading')));
 }
 
 let toastTimer = 0;
@@ -310,6 +310,8 @@ const home = window.home = {
     $('saving').hidden = !state.saving; $('saving').textContent = state.saving || '';
     welcome(state.welcome);
     if (sheetOpen) sheet(sheetOpen);
+    $('add').hidden = !!state.viewOnly;
+    if (state.viewOnly) $('search').placeholder = 'Search';
     draw(first);
   },
   offer, toast,
@@ -326,6 +328,6 @@ $('theme').addEventListener('click', () => act('theme', { theme: document.docume
 $('account').addEventListener('click', settings);
 $('add').addEventListener('click', addSheet);
 $('search').addEventListener('input', () => draw());
-$('search').addEventListener('keydown', e => { if (e.key === 'Enter') { const u = address(e.target.value); e.target.blur(); if (u) offer(u); } });
+$('search').addEventListener('keydown', e => { if (e.key === 'Enter') { const u = address(e.target.value); e.target.blur(); if (u && !state.viewOnly) offer(u); } });
 if (innerWidth < 520) $('search').placeholder = 'Search';
 act('ready');
