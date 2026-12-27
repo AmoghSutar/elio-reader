@@ -33,8 +33,6 @@ jobs:
           echo "ELIO_KEY_FILE=$RUNNER_TEMP/elio.p12" >> "$GITHUB_ENV"
           echo "ELIO_KEY_PASSWORD=$password" >> "$GITHUB_ENV"
           echo "KIND=permanent-key" >> "$GITHUB_ENV"
-      - name: The computer version has the app's current files
-        run: tools/web.sh && git diff --exit-code --stat docs/app/shared && test -z "$(git status --porcelain docs/app/shared)"
       - run: ./gradlew testDebugUnitTest lintDebug assembleRelease --stacktrace
       - name: Name it after its version
         run: |
@@ -47,6 +45,15 @@ jobs:
     outputs:
       version: ${{ env.VERSION }}
       kind: ${{ env.KIND }}
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: The computer version has the app's current files
+        run: tools/web.sh && test -z "$(git status --porcelain docs/app/shared)"
+      - run: pip install playwright pillow && playwright install --with-deps chromium-headless-shell
+      - run: python tools/web-test.py
   emulator:
     runs-on: ubuntu-latest
     permissions: { contents: write }
@@ -91,7 +98,7 @@ jobs:
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" test-screenshots
   # A new version on main becomes a public download. ELIO's update button looks here.
   release:
-    needs: [apk, emulator]
+    needs: [apk, emulator, web]
     if: github.ref == 'refs/heads/main' && needs.apk.outputs.kind == 'permanent-key'
     runs-on: ubuntu-latest
     permissions: { contents: write }
