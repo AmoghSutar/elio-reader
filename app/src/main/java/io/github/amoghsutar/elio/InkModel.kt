@@ -90,8 +90,7 @@ class InkDocument(val url: String, val layoutWidth: Int, val marks: MutableList<
         if (other.marks.isEmpty()) return this
         if (marks.isEmpty()) return other
         if (layoutWidth != other.layoutWidth) return null
-        val have = marks.map { json(it).toString() }.toSet()
-        return InkDocument(url, layoutWidth, (marks + other.marks.filter { json(it).toString() !in have }).toMutableList())
+        return Merge.ink(null, this, other)
     }
 
     companion object {
@@ -129,6 +128,9 @@ class InkDocument(val url: String, val layoutWidth: Int, val marks: MutableList<
         }
 
         private fun JSONObject.float(name: String) = getDouble(name).toFloat()
+
+        /** What makes two marks the same, whichever device they come from. */
+        fun identity(mark: Mark): String = json(mark).apply { remove("anchor") }.toString()
 
         fun fromJson(json: String): InkDocument {
             val o = JSONObject(json)

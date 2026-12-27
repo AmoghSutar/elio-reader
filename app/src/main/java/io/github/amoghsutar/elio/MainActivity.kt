@@ -8,11 +8,13 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.format.DateFormat
 import android.text.format.Formatter
 import android.text.InputType
 import android.text.TextUtils
@@ -41,6 +43,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.IntentCompat
 import androidx.core.view.ViewCompat
@@ -54,6 +57,7 @@ import org.json.JSONTokener
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
@@ -83,6 +87,19 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     private lateinit var covers: Covers
     private lateinit var docs: Docs
     private val pickFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { importFiles(it, openAfter = false) }
+
+    // Google Drive
+    private val google by lazy { GoogleAccount(this) }
+    private val googleScreen = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { signedIn(google.finish(it.data)) }
+    /** Syncing and backups run here, one at a time. */
+    private val cloud = Executors.newSingleThreadExecutor()
+    private lateinit var deviceFiles: DeviceFiles
+    private var syncBusy = false
+    private var syncAgain = false
+    private var syncText: String? = null
+    private var syncProblem = false
+    private val syncTick = Runnable { syncNow() }
+    private val email get() = settings.getString(ACCOUNT, null)
     /** Pages always load light, as their authors made them. The night button darkens them afterwards. */
     private lateinit var pageContext: Context
     private val settings by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
@@ -122,6 +139,12 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         setUpTools()
         val copies = File(filesDir, "pages")
         library = Library(File(filesDir, "library.json"), copies).apply { load(store, System.currentTimeMillis()) }
+        deviceFiles = DeviceFiles(library, store, filesDir).apply {
+            owner = ::whenIdle
+            openDocument = { document }
+            onOpenDocument = ::replaceDocument
+            saveLibrary = ::keepLibrary
+        }
         pageSaver = PageSaver(pageContext, findViewById(R.id.workshop), copies, covers)
         home = HomeScreen(this, File(filesDir, "covers"), ::onHome)
         findViewById<FrameLayout>(R.id.library).addView(home, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -157,8 +180,15 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         outState.putBoolean(HANDLED, handled)
     }
 
+    override fun onStart() {
+        super.onStart()
+        syncSoon(1500)
+    }
+
     override fun onStop() {
         rememberPlace()
+        main.removeCallbacks(syncTick)
+        syncNow()
         super.onStop()
     }
 
@@ -168,6 +198,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         web.destroy()
         home.destroy()
         disk.shutdown()
+        cloud.shutdownNow()
         super.onDestroy()
     }
 
@@ -232,15 +263,26 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     /** Sends the home screen everything it shows. */
     private fun refreshHome() {
         val items = JSONArray()
-        for (p in library.pages) items.put(HomeScreen.item(p, if (isWaiting(p)) getString(R.string.state_waiting) else null, sizeOf(p)))
+        for (p in library.pages) {
+            val missing = if (p.kind == "web") null else docs.missing(p.url)
+            val waiting = when {
+                isWaiting(p) -> R.string.state_waiting
+                missing == Docs.Missing.FILE -> R.string.state_file
+                missing == Docs.Missing.REFUSED -> R.string.state_refused
+                missing == Docs.Missing.PDF -> if (email == null) R.string.state_sign_in else R.string.state_converting
+                else -> null
+            }
+            items.put(HomeScreen.item(p, waiting?.let(::getString), sizeOf(p), if (p.kind == "web") p.savedAt > 0 else missing == null))
+        }
         val groups = JSONArray()
         for (g in library.groups) groups.put(JSONObject().put("name", g.name).put("colour", g.colour))
         home.show(JSONObject().put("items", items).put("groups", groups)
             .put("theme", theme).put("night", resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
-            .put("saving", savingText ?: importing).put("welcome", !settings.getBoolean(WELCOMED, false) && library.pages.isEmpty())
-            .put("account", null).put("sync", JSONObject().put("busy", false).put("problem", false))
+            .put("saving", savingText ?: importing).put("welcome", !settings.getBoolean(WELCOMED, false))
+            .put("account", email?.let { JSONObject().put("email", it).put("space", settings.getString(SPACE, null)) })
+            .put("sync", JSONObject().put("busy", syncBusy).put("problem", syncProblem).put("text", syncText))
             .put("version", packageManager.getPackageInfo(packageName, 0).versionName)
-            .put("can", JSONObject().put("sync", false).put("import", true).put("office", false)))
+            .put("can", JSONObject().put("sync", true).put("import", true).put("office", true)))
     }
 
     private val sizes = HashMap<String, String?>()
@@ -269,7 +311,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             }
             "deleteGroup" -> { library.deleteGroup(message.getString("name"), now); libraryChanged() }
             "remove" -> page?.let(::remove)
-            "import" -> pickFiles.launch(Docs.mimes(office = false))
+            "import" -> pickFiles.launch(Docs.mimes(office = true))
             "paste" -> {
                 val text = getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)
                 val url = text?.toString()?.let(InkStore::toAddress)
@@ -277,9 +319,141 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             }
             "theme" -> { settings.edit().putString(THEME, message.getString("theme")).apply(); applyTheme(); refreshHome() }
             "skipWelcome" -> { settings.edit().putBoolean(WELCOMED, true).apply(); refreshHome() }
+            "signIn" -> google.signIn({ googleScreen.launch(IntentSenderRequest.Builder(it).build()) }, ::signedIn)
+            "signOut" -> signOut()
+            "sync" -> syncNow()
             "backUp" -> createBackup.launch("ELIO backup ${java.time.LocalDate.now()}.zip")
             "restore" -> openBackup.launch(arrayOf("application/zip", "application/octet-stream"))
         }
+    }
+
+    // ---- Google Drive ----
+
+    private fun signedIn(result: Result<String>) {
+        result.onFailure { e ->
+            if (GoogleAccount.isCancelled(e)) return
+            syncProblem = true
+            syncText = explain(e)
+            toast(syncText!!)
+            refreshHome()
+        }.onSuccess { token ->
+            syncText = getString(R.string.signing_in)
+            refreshHome()
+            cloud.execute {
+                val account = runCatching { DriveClient({ token }).account() }
+                main.post {
+                    if (isDestroyed) return@post
+                    account.onSuccess {
+                        settings.edit().putString(ACCOUNT, it.email).putBoolean(WELCOMED, true).putString(SPACE, spaceOf(it)).apply()
+                        syncProblem = false
+                        syncText = null
+                        toast(getString(R.string.signed_in, it.email))
+                        syncNow()
+                    }.onFailure { syncProblem = true; syncText = explain(it); toast(syncText!!) }
+                    refreshHome()
+                }
+            }
+        }
+    }
+
+    private fun spaceOf(a: DriveClient.Account) = if (a.limit <= 0) null else
+        getString(R.string.space, Formatter.formatShortFileSize(this, a.used), Formatter.formatShortFileSize(this, a.limit))
+
+    private fun signOut() {
+        settings.edit().remove(ACCOUNT).remove(SPACE).apply()
+        google.forget()
+        syncText = null
+        syncProblem = false
+        // Forget what was agreed, so another account starts fresh. The library itself stays.
+        cloud.execute { File(filesDir, "sync").deleteRecursively() }
+        refreshHome()
+    }
+
+    private fun syncSoon(delay: Long = 12_000) {
+        if (email == null) return
+        main.removeCallbacks(syncTick)
+        main.postDelayed(syncTick, delay)
+    }
+
+    private fun syncNow() {
+        val account = email ?: return
+        if (syncBusy) { syncAgain = true; return }
+        val network = getSystemService(ConnectivityManager::class.java)
+        if (network.activeNetwork == null && remoteForTests == null) {
+            syncText = getString(R.string.sync_offline)
+            if (inLibrary) refreshHome()
+            return syncSoon(60_000)
+        }
+        val large = !network.isActiveNetworkMetered
+        syncBusy = true
+        syncAgain = false
+        if (inLibrary) refreshHome()
+        cloud.execute {
+            var changed = false
+            val result = runCatching {
+                val drive = remoteForTests ?: DriveClient({ renew -> google.token(account, renew) })
+                val engine = SyncEngine(deviceFiles, drive, File(filesDir, "sync"))
+                try {
+                    engine.run(large, progress = { name -> main.post { syncText = getString(R.string.sync_moving, name); if (inLibrary) refreshHome() } },
+                        stop = { cloud.isShutdown })
+                } finally { changed = engine.changedHere }
+                (drive as? DriveClient)?.account()
+            }
+            main.post {
+                if (isDestroyed) return@post
+                syncBusy = false
+                result.onSuccess {
+                    syncProblem = false
+                    it?.let { a -> settings.edit().putString(SPACE, spaceOf(a)).apply() }
+                    val time = DateFormat.getTimeFormat(this).format(java.util.Date())
+                    syncText = getString(if (large) R.string.sync_done else R.string.sync_done_metered, time)
+                }.onFailure { syncProblem = it !is java.io.IOException || it is DriveClient.DriveProblem; syncText = explain(it) }
+                if (changed) { sizes.clear(); library.changed(); addMissingCovers() }
+                if (inLibrary) refreshHome()
+                syncSoon(if (syncAgain) 3_000 else 60_000)
+            }
+        }
+    }
+
+    private fun explain(e: Throwable): String {
+        val cause = generateSequence(e) { it.cause }.toList()
+        return when {
+            cause.any(GoogleAccount::isSetupMissing) -> getString(R.string.setup_missing)
+            cause.any { it is GoogleAccount.NeedsSignIn } -> getString(R.string.sign_in_again)
+            cause.any { it is DriveClient.DriveProblem && it.reason == "accessNotConfigured" } -> getString(R.string.drive_off)
+            cause.any { it is DriveClient.DriveProblem && it.reason == "storageQuotaExceeded" } -> getString(R.string.drive_full)
+            cause.any { it is java.io.IOException && it !is DriveClient.DriveProblem } -> getString(R.string.sync_offline)
+            else -> getString(R.string.sync_failed, cause.last().message ?: cause.last().javaClass.simpleName)
+        }
+    }
+
+    /** For the sync: runs [work] on the main thread, but never in the middle of a stroke or while a note is being typed. */
+    private fun whenIdle(work: () -> Unit) {
+        val task = FutureTask { disk.submit {}.get(); work() }
+        fun attempt() {
+            if (isDestroyed) task.cancel(false)
+            else if (web.isWriting || erasing.isNotEmpty() || editor?.isShowing == true) main.postDelayed(::attempt, 300)
+            else task.run()
+        }
+        main.post(::attempt)
+        task.get()
+    }
+
+    /** Notes from another device arrived for the page that is open. */
+    private fun replaceDocument(merged: InkDocument) {
+        val url = key ?: return
+        if (merged.layoutWidth != layoutWidth) {      // its lines wrap differently now, so it has to load again
+            library.find(url)?.place?.let { resumeAt = it }
+            key = null
+            document = null
+            if (inLibrary) web.loadUrl("about:blank") else open(url)
+            return
+        }
+        document = merged
+        merged.marks.forEach { it.hidden = it.anchor != null }
+        history.clear()
+        refresh()
+        locateInk()
     }
 
     private val theme get() = settings.getString(THEME, "dark")!!
@@ -297,10 +471,13 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
 
     /** Pages from before 0.4 have no cover yet. */
     private fun addMissingCovers() {
-        val missing = library.pages.filter { it.coverAt == 0L && it.savedAt > 0 }.map { Triple(it.url, it.key, copyFolder(it.url)) }
+        val missing = library.pages.filter { it.coverAt == 0L && (it.savedAt > 0 || docs.pdfFor(it.url) != null) }.map { Triple(it.url, it.key, copyFolder(it.url)) }
         if (missing.isEmpty()) return
         thread(isDaemon = true) {
-            for ((url, key, folder) in missing) if (covers.fromCopy(key, url, folder)) main.post { gotCover(url) }
+            for ((url, key, folder) in missing) {
+                val made = if (Docs.isDoc(url)) docs.firstPage(url)?.let { covers.write(key, it) } == true else covers.fromCopy(key, url, folder)
+                if (made) main.post { gotCover(url) }
+            }
         }
     }
 
@@ -323,7 +500,13 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
 
     fun isWaiting(page: Page) = page === saving || page in queue
 
+    /** Something the reader did changed the library: store it, show it, and tell Drive soon. */
     fun libraryChanged() {
+        keepLibrary()
+        syncSoon()
+    }
+
+    private fun keepLibrary() {
         library.changed()
         val json = library.toJson()
         onDisk {
@@ -356,7 +539,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             page.wantsCopy = false
             result.onSuccess { saved ->
                 // It may have been removed from the library in the meantime.
-                if (page in library.pages) library.moved(page, saved.url).apply {
+                if (page in library.pages) library.moved(page, saved.url, System.currentTimeMillis()).apply {
                     if (saved.title.isNotBlank() && !renamed) title = saved.title
                     if (saved.cover) coverAt = System.currentTimeMillis()
                     savedAt = System.currentTimeMillis()
@@ -372,7 +555,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     private fun copyFolder(url: String) = File(filesDir, "pages/${InkStore.nameFor(url)}")
 
     fun remove(page: Page) {
-        library.pages -= page
+        library.remove(page, System.currentTimeMillis())
         queue -= page
         if (key == page.url) closePage()
         libraryChanged()
@@ -396,14 +579,16 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
 
     private fun backup() = Backup(filesDir, File(cacheDir, "restore"))
 
-    fun writeBackup(to: Uri) = onDisk {
+    fun writeBackup(to: Uri) = cloud.execute {
+        disk.submit {}.get()
         val result = runCatching { contentResolver.openOutputStream(to, "wt")!!.use { backup().write(it) } }
         main.post { toast(result.fold({ getString(R.string.backed_up) }, { getString(R.string.backup_failed, it.message) })) }
     }
 
     fun readBackup(from: Uri) {
         closePage()
-        onDisk {
+        cloud.execute {
+            disk.submit {}.get()
             val result = runCatching { contentResolver.openInputStream(from)!!.use { backup().restore(it) } }
             main.post {
                 result.onSuccess { restored ->
@@ -755,7 +940,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     private fun save() {
         val doc = document ?: return
         val json = doc.toJson()
-        library.find(doc.url)?.let { if (it.notes != doc.marks.size) { it.notes = doc.marks.size; libraryChanged() } }
+        library.find(doc.url)?.let { it.notes = doc.marks.size; it.notedAt = System.currentTimeMillis(); libraryChanged() }
         onDisk {
             try {
                 store.save(doc.url, json)
@@ -847,7 +1032,11 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         private const val HANDLED = "handled"
         private const val THEME = "theme"
         private var appliedTheme: String? = null
-        private const val WELCOMED = "welcomed"
+        private const val WELCOMED = "welcomed_google"
+        private const val ACCOUNT = "account"
+        private const val SPACE = "space"
+        /** The emulator tests sync with a stand-in for Google Drive. */
+        @Volatile var remoteForTests: Remote? = null
         private const val NIGHT_PAGES = "night_pages"
         val PEN_COLOURS = intArrayOf(0xFF1A1A1A.toInt(), 0xFF1F4FD8.toInt(), 0xFFD0281E.toInt())
         val HIGHLIGHTER_COLOURS = intArrayOf(0xFFFFE95C.toInt(), 0xFFB4F0A0.toInt(), 0xFFFFBCD6.toInt())

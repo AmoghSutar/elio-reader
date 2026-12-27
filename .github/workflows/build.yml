@@ -34,10 +34,10 @@ jobs:
           echo "ELIO_KEY_PASSWORD=$password" >> "$GITHUB_ENV"
           echo "KIND=permanent-key" >> "$GITHUB_ENV"
       - run: ./gradlew testDebugUnitTest lintDebug assembleRelease --stacktrace
-      - run: cp app/build/outputs/apk/release/app-release.apk ELIO-0.5.0.apk
-      - run: $(ls -d $ANDROID_HOME/build-tools/* | tail -1)/apksigner verify --print-certs ELIO-0.5.0.apk
+      - run: cp app/build/outputs/apk/release/app-release.apk ELIO-0.6.0.apk
+      - run: $(ls -d $ANDROID_HOME/build-tools/* | tail -1)/apksigner verify --print-certs ELIO-0.6.0.apk
       - uses: actions/upload-artifact@v4
-        with: { name: "ELIO-0.5.0-${{ env.KIND }}", path: ELIO-0.5.0.apk, overwrite: true }
+        with: { name: "ELIO-0.6.0-${{ env.KIND }}", path: ELIO-0.6.0.apk, overwrite: true }
   emulator:
     runs-on: ubuntu-latest
     permissions: { contents: write }

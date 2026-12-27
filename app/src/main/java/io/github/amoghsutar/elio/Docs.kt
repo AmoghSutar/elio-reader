@@ -31,6 +31,19 @@ class Docs(private val context: Context, private val folder: File) {
         return if (converted.exists()) converted else File(home, "source").takeIf { it.exists() && info(home)?.optString("kind") == "pdf" }
     }
 
+    /** Why an item cannot be read yet, or null if it can. */
+    enum class Missing { FILE, PDF, REFUSED }
+    fun missing(url: String): Missing? {
+        val home = folderFor(url) ?: return null
+        val kind = info(home)?.optString("kind")
+        return when {
+            pdfFor(url) != null || kind !in OFFICE && File(home, "source").exists() -> null
+            !File(home, "source").exists() -> Missing.FILE
+            File(home, "refused").exists() -> Missing.REFUSED
+            else -> Missing.PDF
+        }
+    }
+
     fun info(home: File): JSONObject? = runCatching { JSONObject(File(home, "info.json").readText()) }.getOrNull()
 
     /** Copies the file in. The same file imported twice is stored once. Not on the main thread. */
@@ -78,9 +91,12 @@ class Docs(private val context: Context, private val folder: File) {
                 pdf != null && path == "file.pdf" -> answer("application/pdf", pdf.inputStream())
                 pdf != null && Regex("""[\w-]+\.(js|mjs|css)|(cmaps|standard_fonts)/[\w.-]+""").matches(path) -> asset(path)
                 path.isNotEmpty() -> null
+                missing(url.toString()) == Missing.FILE -> answer("text/html", asPage(context.getString(R.string.not_downloaded)).byteInputStream(), "utf-8")
                 kind == "html" -> answer("text/html", File(home, "source").inputStream())
                 kind == "text" -> answer("text/html", asPage(File(home, "source").readText()).byteInputStream(), "utf-8")
-                else -> answer("text/html", asPage(context.getString(R.string.not_converted)).byteInputStream(), "utf-8")
+                else -> answer("text/html", asPage(context.getString(when (missing(url.toString())) {
+                    Missing.FILE -> R.string.not_downloaded; Missing.REFUSED -> R.string.refused; else -> R.string.not_converted
+                })).byteInputStream(), "utf-8")
             }
         }.getOrNull() ?: WebResourceResponse("text/plain", "utf-8", 404, "Not found", emptyMap(), "".byteInputStream())
     }

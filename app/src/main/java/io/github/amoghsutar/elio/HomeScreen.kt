@@ -66,10 +66,10 @@ class HomeScreen(activity: Activity, covers: File, private val onAction: (JSONOb
     companion object {
         const val START = "https://appassets.androidplatform.net/assets/home/index.html"
 
-        fun item(p: Page, waiting: String?, size: String?): JSONObject = JSONObject()
+        fun item(p: Page, waiting: String?, size: String?, here: Boolean): JSONObject = JSONObject()
             .put("url", p.url).put("name", p.name).put("site", p.site).put("kind", p.kind).put("favourite", p.favourite)
             .put("status", p.status.name).put("groups", JSONArray(p.groups)).put("percent", (p.progress * 100).roundToInt())
-            .put("opened", p.opened).put("added", p.added).put("notes", p.notes).put("offline", p.savedAt > 0 || p.kind != "web")
+            .put("opened", p.opened).put("added", p.added).put("notes", p.notes).put("offline", here)
             .put("cover", if (p.coverAt > 0) "/covers/${p.key}.jpg?${p.coverAt}" else null).put("waiting", waiting).put("size", size)
     }
 }
