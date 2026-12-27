@@ -292,6 +292,9 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         docs.folderFor(page.url)?.let(docs::info)?.optLong("size")?.let { Formatter.formatShortFileSize(this, it) }
     }
 
+    /** The same as tapping something on the home screen. */
+    fun homeAction(what: String) = onHome(JSONObject().put("what", what))
+
     private fun onHome(message: JSONObject) {
         val now = System.currentTimeMillis()
         val page = if (message.isNull("url")) null else library.find(message.getString("url"))

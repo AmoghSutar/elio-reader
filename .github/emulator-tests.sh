@@ -29,6 +29,7 @@ run highlighterTextAndComments || own=1
 run savedPageWorksWithoutTheSite || own=1
 run thicknessButtonsLookDifferent || own=1
 run pdfIsReadWrittenOnAndRemembered || own=1
+run notesTravelBetweenDevices || own=1
 run screens || own=1
 # The same at the size of a large phone.
 adb shell wm size 1080x2340; adb shell wm density 420; sleep 4
