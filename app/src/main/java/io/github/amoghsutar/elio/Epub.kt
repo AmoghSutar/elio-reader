@@ -45,7 +45,7 @@ class Epub(private val file: File) {
     /** All words, in reading order. */
     fun text(): String = zip { z ->
         val c = z.contents()
-        tags(c.opf, "itemref").mapNotNull { c.items[attribute(it, "idref")]?.path?.let(z::text) }.joinToString("\n", transform = ::words)
+        tags(c.opf, "itemref").mapNotNull { c.items[attribute(it, "idref")]?.path?.let { p -> z.text(p) } }.joinToString("\n", transform = ::words)
     }
 
     companion object {
