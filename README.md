@@ -2,26 +2,30 @@
 
 **Illuminate your ideas.** Read and write on anything: web pages, PDFs, ebooks and documents.
 
-ELIO is an Android reading app for phones and tablets with a pen. What you save and write there can be read on a computer too.
+ELIO is an Android reading app for phones and tablets with a pen. A computer can read everything in it and add to it.
 
 **[Download the newest version](https://github.com/AmoghSutar/elio-reader/releases/latest)** (Android 10 or later). After that, ELIO updates itself.
 
-**[Read on a computer](https://amoghsutar.github.io/elio-reader/app/)** in any current Chrome or Edge. Nothing to install.
+**[Open it on a computer](https://amoghsutar.github.io/elio-reader/app/)** in any current Chrome or Edge. Nothing to install.
 
 ## What works now
 
 - Web pages with their own fonts, layout and scroll effects, saved so they open without internet.
+- Ebooks (EPUB) with chapters and your own text size. Notes and highlights hold on to single words, so they stay right at any size and on any screen.
 - PDFs, HTML and text files. Word, Excel and PowerPoint files become PDFs through your own Google Drive.
 - Pen, highlighter, typed text and comments on all of them, with undo and redo. The pen writes while your fingers scroll and zoom.
+- A lasso to move, copy, recolour or delete what you wrote.
+- Any page, file or book as a PDF with your notes on it.
+- Search through titles, the full text of everything and your own notes.
 - Notes stay with their paragraph when the page above them grows or shrinks.
 - A library with covers, groups, favourites, reading lists and search. Everything opens where you stopped.
 - Sync between devices through a folder on your own Google Drive. ELIO can only see files it made there.
 - A floating toolbar that docks to any edge, folds into one button and ignores a resting hand.
 - Dark and light, and a dark mode for the pages themselves. Backup to one file.
 
-- On a computer: the same library with its groups, covers and search, and every saved page, PDF and Office file with your handwriting on it. To read only, for now.
+- On a computer: the same library with its groups, covers and search, and every saved page, PDF and Office file with your handwriting on it. Add files by choosing or dropping them, paste links, or save the page you are on with a bookmark button.
 
-Not there yet: ebooks, and writing or sorting on a computer.
+Not there yet: writing, sorting and deleting on a computer. Copy-protected books cannot be opened.
 
 ## How it works
 
@@ -33,6 +37,9 @@ Not there yet: ebooks, and writing or sorting on a computer.
 | `OfflineCopy.kt` | Answers a saved page's requests from those files, so its scripts run as they did online. |
 | `Library.kt`, `HomeScreen.kt`, `assets/home` | The list of items, and the home screen, which is a small web page inside the app. |
 | `Docs.kt`, `assets/pdf` | Imported files. Each gets an address of its own, so it is read and written on like a web page. PDFs use [PDF.js](https://mozilla.github.io/pdf.js/). |
+| `Epub.kt`, `assets/book` | Ebooks. One long page per book, where every word has a number that notes hold on to. |
+| `TextIndex.kt` | The words of every item, for searching. |
+| `Exporter.kt`, `PagePrinter.java` | PDFs with notes. Joined with [pdf-lib](https://pdf-lib.js.org/). |
 | `SyncEngine.kt`, `Merge.kt`, `DeviceFiles.kt` | Sync. Knows what both sides had last time, so a deletion is not mistaken for something new. Tested with hundreds of random stories on three simulated devices. |
 | `DriveClient.kt`, `GoogleAccount.kt` | Google Drive and signing in. |
 | `ToolPalette.kt` | The floating toolbar. |
@@ -46,7 +53,7 @@ The stroke under the pen is drawn by Android's [Ink API](https://developer.andro
 
 ## The computer version
 
-`docs/app` signs in to Google in the browser and reads the ELIO folder on Drive. It shares the home screen, the reading script and the PDF viewer with the app: `tools/web.sh` copies them, and the build checks that the copies are current.
+`docs/app` signs in to Google in the browser and reads the ELIO folder on Drive. It can add files there, and the code has no way to change or delete the ones that are in it. A browser may not copy other websites, so for a link it leaves a note, and the first phone or tablet that syncs saves the page. It shares the home screen, the reading script and the PDF viewer with the app: `tools/web.sh` copies them, and the build checks that the copies are current.
 
 A saved page contains other people's scripts, so it runs in a sandboxed frame with an origin of its own. It cannot reach the Google pass, the library or the internet. `frame/page.js` hands it its files from the saved copy, `frame/ink.js` draws the ink on top with the same pen shapes as Android.
 
