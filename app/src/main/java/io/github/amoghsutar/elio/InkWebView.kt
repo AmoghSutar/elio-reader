@@ -526,6 +526,11 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
      * The outline has the same shape and does not go through that step.
      */
     fun outline(stroke: InkStroke): Path {
+        // Words of a highlight in a book are plain bars, so they join without gaps.
+        if (stroke.onWord && stroke.points.size == 2) return Path().apply {
+            val (a, b) = stroke.points
+            addRect(a.x - stroke.size * WORD_END, a.y - stroke.size / 2, b.x + stroke.size * WORD_END, a.y + stroke.size / 2, Path.Direction.CW)
+        }
         val batch = MutableStrokeInputBatch()
         for (p in stroke.points) batch.add(InputToolType.STYLUS, p.x, p.y, p.timeMs, pressure = p.pressure)
         val shape = Stroke(brush(stroke.color, stroke.size, 0.02f, stroke.highlighter), batch).shape
@@ -568,6 +573,8 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         const val TEXT_SIZE = 18f      // page units, like the rest below
         const val TEXT_WIDTH = 320f
         const val MARKER = 24f
+        /** How far a word's bar reaches past its two points, as a part of its height. */
+        const val WORD_END = .24f
         private const val LASSO = 0xFF8B6CFF.toInt()
         private const val MARKER_FILL = 0xFFF2A51F.toInt()
         private const val MARKER_LINES = 0xFF2B2118.toInt()

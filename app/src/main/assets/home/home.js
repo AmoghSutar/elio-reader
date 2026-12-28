@@ -160,18 +160,19 @@ function draw(fresh = false) {
         el('span', { className: 'words' }, el('span', { className: 'from' }, last.kind === 'web' ? last.site : KINDS[last.kind]), el('h1', {}, last.name),
           el('span', { className: 'go' }, el('i', {}, icon('go')), last.percent ? `Continue at ${last.percent}%` : 'Continue reading')),
         cover(last, true), bar(last))));
-    main.append(el('section', { className: 'block' }, el('div', { className: 'head' }, el('h2', {}, 'Groups')),
+    if (!words.length) main.append(el('section', { className: 'block' }, el('div', { className: 'head' }, el('h2', {}, 'Groups')),
       el('div', { className: 'groups' + (group ? ' picked' : '') },
         ...state.groups.map(g => { const b = el('button', { className: 'group' + (group === g.name ? ' on' : ''), hue: g.colour, ariaPressed: String(group === g.name), on: () => { if (!held) { group = group === g.name ? null : g.name; draw(true); } } },
           wall(wallOf(g)), el('b', {}, g.name), el('span', {}, plural(state.items.filter(i => i.groups.includes(g.name)).length, 'item'))); b.dataset.group = g.name; return b; }),
         state.viewOnly ? '' : el('button', { className: 'group new', on: () => editGroup() }, el('b', {}, 'New group'), icon('group')))));
-    main.querySelector('.groups').scrollLeft = strip;
+    if (!words.length) main.querySelector('.groups').scrollLeft = strip;
+    const more = insides(words);
     main.append(el('section', { className: 'block' },
       el('div', { className: 'head' }, el('h2', {}, group || 'Library'), group && !state.viewOnly ? el('button', { on: () => groupSheet(group) }, 'Edit group') : null),
       el('div', { className: 'tabs' }, ...Object.entries(TABS).map(([k, [name]]) => el('button', { className: k === tab ? 'on' : '', ariaPressed: String(k === tab), on: () => { tab = k; draw(true); } }, name))),
-      seen.length ? el('div', { className: 'grid' }, ...seen.map(card))
+      seen.length ? el('div', { className: 'grid' }, ...seen.map(card)) : more ? null
         : el('div', { className: 'empty' }, el('h2', {}, words.length ? 'No match' : 'Nothing here yet'), el('p', {}, words.length ? 'Try fewer or other words.' : group && !state.viewOnly ? 'Open the menu on any item and choose Groups to add it here.' : 'Items appear here as you sort them.'))));
-    const more = insides(words); if (more) main.append(more);
+    if (more) main.append(more);
   }
 }
 

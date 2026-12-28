@@ -120,7 +120,11 @@ class Exporter(private val context: Context, private val host: FrameLayout, priv
         if (mark is InkStroke) {
             canvas.translate(mark.nowX(0f), mark.nowY(0f))
             canvas.scale(mark.k, mark.k)
-            canvas.drawPath(web.outline(mark), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = mark.color })
+            canvas.drawPath(web.outline(mark), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = mark.color
+                // Said twice, here and in export.js: PDF readers differ in which of the two they follow.
+                if (mark.highlighter) blendMode = android.graphics.BlendMode.MULTIPLY
+            })
         } else if (mark is Note && !mark.comment) {      // a comment becomes a real PDF comment
             canvas.translate(mark.nowX(mark.x), mark.nowY(mark.y))
             web.layout(mark).draw(canvas)

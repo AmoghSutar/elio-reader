@@ -50,6 +50,10 @@ function elioInk(port, { ink, hidden, url }, { zoomed, other } = {}) {
 
   /** Highlighter: an oval tip, a quarter as wide as it is long, turned by 150 degrees. Drawn as a round one in a squeezed space. */
   function marker(stroke) {
+    if (stroke.points.length === 8 && stroke.anchor?.text.startsWith('w:')) {      // a word of a book: a plain bar, so words join without gaps
+      const [x, y, , , to] = stroke.points, end = stroke.size * .24;
+      return node('rect', { x: x - end, y: y - stroke.size / 2, width: to - x + 2 * end, height: stroke.size, fill: css(stroke.color) });
+    }
     const a = 150 * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
     const p = even(stroke.points).map(q => n2((q.x * c + q.y * s) * 4) + ' ' + n2(-q.x * s + q.y * c));
     if (p.length === 1) p.push(p[0]);

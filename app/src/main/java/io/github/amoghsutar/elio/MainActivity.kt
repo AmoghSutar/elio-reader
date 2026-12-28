@@ -923,7 +923,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
                 val w = words!!.getJSONObject(i)
                 fun n(name: String) = w.getDouble(name).toFloat()
                 val high = n("h") * .94f
-                val end = high * .24f       // the round tip reaches past its middle
+                val end = high * InkWebView.WORD_END
                 val y = n("y") + n("h") / 2
                 val from = n("x") + end
                 InkStroke(stroke.color, high, listOf(InkPoint(from, y, .5f, 0), InkPoint(maxOf(from + 1, n("x") + n("w") - end), y, .5f, 60)), Anchor(w.getString("text"), 0, n("x"), n("y")), highlighter = true)
