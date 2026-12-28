@@ -61,7 +61,7 @@ class SyncEngine(private val device: DeviceFiles, private val remote: Remote, pr
             for (key in device.keysByUse()) {
                 if (stop()) return
                 if (device.isRemoved(key)) continue
-                for (part in if (large) listOf("cover", "doc", "view", "copy") else listOf("cover")) big(key, part, at(key, part), progress)
+                for (part in if (large) listOf("cover", "doc", "view", "text", "copy") else listOf("cover")) big(key, part, at(key, part), progress)
                 if (large) convert(key, progress)
             }
         } finally {
@@ -122,12 +122,12 @@ class SyncEngine(private val device: DeviceFiles, private val remote: Remote, pr
         val temp = File(state, "$part.tmp")
         try {
             if (best != null && best.version > mine) {
-                if (part != "cover") progress(device.nameOf(key))
+                if (part != "cover" && part != "text") progress(device.nameOf(key))
                 remote.download(best, temp)
                 if (md5(temp) == best.md5) { device.store(key, part, best.version, temp); changedHere = true }
             } else if (mine > (best?.version ?: 0)) {
                 val body = device.pack(key, part, temp) ?: return
-                if (part != "cover") progress(device.nameOf(key))
+                if (part != "cover" && part != "text") progress(device.nameOf(key))
                 if (best == null) remote.create(key, part, mine, body) else remote.update(best, mine, body)
             }
         } finally {
@@ -155,7 +155,7 @@ class SyncEngine(private val device: DeviceFiles, private val remote: Remote, pr
     class ConversionRefused(message: String) : Exception(message)
 
     companion object {
-        private val PARTS = listOf("ink", "copy", "cover", "doc", "view")
+        private val PARTS = listOf("ink", "copy", "cover", "doc", "view", "text")
         fun md5(text: String) = hex(MessageDigest.getInstance("MD5").digest(text.toByteArray()))
         fun md5(file: File): String {
             val d = MessageDigest.getInstance("MD5")

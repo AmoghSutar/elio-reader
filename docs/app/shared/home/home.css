@@ -189,3 +189,10 @@ section.block { margin-bottom: 34px; }
   #update { padding-left: 18px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Words found inside pages and files. */
+.found { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 10px; }
+.found button { display: grid; gap: 4px; padding: 16px 20px; border-radius: 22px; background: var(--card); text-align: start; align-content: start; }
+.found span { color: var(--soft); font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.found mark { background: var(--lime); color: var(--night); border-radius: 4px; padding: 0 2px; }
+.found small { color: var(--soft); font-size: 13px; }

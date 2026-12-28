@@ -13,7 +13,7 @@ addEventListener('message', function first(e) {
   const layer = elioInk(e.ports[0], m, { zoomed: z => { window.__elioZoom = z; window.__elioLook?.(); } });
   let begun = false;
   window.ElioApp = { layoutChanged() {
-    if (!begun) { begun = true; if (m.place) scrollTo(0, m.place.y); }
+    if (!begun) { begun = true; if (m.look?.page) scrollTo(0, __elioTops[m.look.page - 1]); else if (m.place) scrollTo(0, m.place.y); }
     layer.place();
   } };
   // The viewer shows its own message for a damaged file, so the frame is shown either way.

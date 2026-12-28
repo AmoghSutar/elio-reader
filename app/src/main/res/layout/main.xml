@@ -24,6 +24,8 @@
                 <TextView android:id="@+id/site" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end"
                     android:maxLines="1" android:textColor="@color/soft" android:textSize="12sp" />
             </LinearLayout>
+            <ImageButton android:id="@+id/contents" style="@style/IconTool" android:src="@drawable/ic_contents" android:contentDescription="@string/contents" android:tooltipText="@string/contents" android:visibility="gone" />
+            <ImageButton android:id="@+id/export" style="@style/IconTool" android:src="@drawable/ic_export" android:contentDescription="@string/export" android:tooltipText="@string/export" />
             <ImageButton android:id="@+id/night" style="@style/IconTool" android:src="@drawable/ic_moon" android:contentDescription="@string/night_page" android:tooltipText="@string/night_page" />
             <ImageButton android:id="@+id/keep" style="@style/IconTool" android:src="@drawable/ic_save" android:contentDescription="@string/save_offline" android:tooltipText="@string/save_offline" />
         </LinearLayout>
@@ -37,6 +39,7 @@
         <ImageButton android:id="@+id/text" style="@style/IconTool" android:src="@drawable/ic_text" android:contentDescription="@string/text" android:tooltipText="@string/text" />
         <ImageButton android:id="@+id/comment" style="@style/IconTool" android:src="@drawable/ic_comment" android:contentDescription="@string/comment" android:tooltipText="@string/comment" />
         <ImageButton android:id="@+id/eraser" style="@style/IconTool" android:src="@drawable/ic_eraser" android:contentDescription="@string/eraser" android:tooltipText="@string/eraser" />
+        <ImageButton android:id="@+id/lasso" style="@style/IconTool" android:src="@drawable/ic_lasso" android:contentDescription="@string/lasso" android:tooltipText="@string/lasso" />
         <ImageButton android:id="@+id/hand" style="@style/IconTool" android:src="@drawable/ic_hand" android:contentDescription="@string/hand" android:tooltipText="@string/hand" />
         <View android:id="@+id/divider1" style="@style/Divider" />
         <ImageButton android:id="@+id/colour1" style="@style/Swatch" android:contentDescription="@string/colour_1" />
@@ -51,6 +54,16 @@
         <ImageButton android:id="@+id/notes" style="@style/IconTool" android:src="@drawable/ic_notes" android:contentDescription="@string/notes" android:tooltipText="@string/notes" />
         <ImageButton android:id="@+id/fold" style="@style/IconTool" android:src="@drawable/ic_fold" android:contentDescription="@string/fold" android:tooltipText="@string/fold" />
         </io.github.amoghsutar.elio.ToolPalette>
+
+        <!-- For what the lasso caught. -->
+        <LinearLayout android:id="@+id/selection" android:layout_width="wrap_content" android:layout_height="58dp" android:layout_gravity="top|center_horizontal" android:layout_marginTop="8dp"
+            android:background="@drawable/palette_bg" android:clickable="true" android:elevation="8dp" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="8dp"
+            android:translationY="60dp" android:visibility="gone">
+            <TextView android:id="@+id/selected" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingHorizontal="12dp" android:textColor="@color/ink" android:textSize="16sp" />
+            <ImageButton android:id="@+id/copy_selection" style="@style/IconTool" android:src="@drawable/ic_copy" android:contentDescription="@string/copy" android:tooltipText="@string/copy" />
+            <ImageButton android:id="@+id/delete_selection" style="@style/IconTool" android:src="@drawable/ic_bin" android:contentDescription="@string/delete" android:tooltipText="@string/delete" />
+            <ImageButton android:id="@+id/end_selection" style="@style/IconTool" android:src="@drawable/ic_close" android:contentDescription="@string/let_go" android:tooltipText="@string/let_go" />
+        </LinearLayout>
 
         <LinearLayout android:id="@+id/panel" android:layout_width="300dp" android:layout_height="match_parent" android:layout_gravity="end"
             android:background="@color/paper" android:clickable="true" android:elevation="12dp" android:focusable="true" android:orientation="vertical" android:visibility="gone">

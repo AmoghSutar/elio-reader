@@ -1,6 +1,6 @@
 // Draws what was written on the page, and keeps it on the same text. Runs inside the frame, for pages and PDFs.
 'use strict';
-function elioInk(port, { ink, hidden, url }, { zoomed } = {}) {
+function elioInk(port, { ink, hidden, url }, { zoomed, other } = {}) {
   const NS = 'http://www.w3.org/2000/svg', send = port.postMessage.bind(port), raf = requestAnimationFrame.bind(window);
   const css = c => { const n = c >>> 0; return `rgb(${n >> 16 & 255} ${n >> 8 & 255} ${n & 255} / ${(n >>> 24) / 255})`; };
   const node = (name, at, ...kids) => { const n = document.createElementNS(NS, name); for (const k in at) n.setAttribute(k, at[k]); n.append(...kids); return n; };
@@ -50,6 +50,10 @@ function elioInk(port, { ink, hidden, url }, { zoomed } = {}) {
 
   /** Highlighter: an oval tip, a quarter as wide as it is long, turned by 150 degrees. Drawn as a round one in a squeezed space. */
   function marker(stroke) {
+    if (stroke.points.length === 8 && stroke.anchor?.text.startsWith('w:')) {      // a word of a book: a plain bar, so words join without gaps
+      const [x, y, , , to] = stroke.points, end = stroke.size * .24;
+      return node('rect', { x: x - end, y: y - stroke.size / 2, width: to - x + 2 * end, height: stroke.size, fill: css(stroke.color) });
+    }
     const a = 150 * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
     const p = even(stroke.points).map(q => n2((q.x * c + q.y * s) * 4) + ' ' + n2(-q.x * s + q.y * c));
     if (p.length === 1) p.push(p[0]);
@@ -118,10 +122,13 @@ function elioInk(port, { ink, hidden, url }, { zoomed } = {}) {
       }
       const held = marks.filter(m => m.anchor);
       const now = held.length && window.__elio ? __elio.locate(held.map(m => ({ text: m.anchor.text, n: m.anchor.n }))) : [];
-      held.forEach((m, i) => { const at = now[i]; m.gone = at === 'hidden'; if (Array.isArray(at)) { m.dx = at[0] - m.anchor.x; m.dy = at[1] - m.anchor.y; } });
+      held.forEach((m, i) => { const at = now[i]; m.gone = at === 'hidden'; if (Array.isArray(at)) { m.dx = at[0] - m.anchor.x; m.dy = at[1] - m.anchor.y; m.k = at[2] || 1; } });
       for (const m of marks) {
         const dx = m.dx || 0, dy = m.dy || 0;
-        if (m.stroke) m.el.setAttribute('transform', `translate(${dx} ${dy})`); else m.el.style.transform = `translate(${m.x + dx}px,${m.y + dy}px)`;
+        // In a book the text can have another size than when this was written. Ink grows and shrinks with it, around its word.
+        const k = m.k || 1, ax = m.anchor?.x || 0, ay = m.anchor?.y || 0;
+        if (m.stroke) m.el.setAttribute('transform', `translate(${ax * (1 - k) + dx} ${ay * (1 - k) + dy}) scale(${k})`);
+        else m.el.style.transform = `translate(${ax + (m.x - ax) * k + dx}px,${ay + (m.y - ay) * k + dy}px)`;
         m.el.style.display = m.gone ? 'none' : '';
       }
     });
@@ -159,6 +166,7 @@ function elioInk(port, { ink, hidden, url }, { zoomed } = {}) {
     where(); place(); send({ what: 'shown' });
   }
   port.onmessage = ({ data: m }) => {
+    other?.(m);
     if (m.what === 'zoom') { zoomed?.(m.zoom); place(); }
     if (m.what === 'ink') { shown = m.on; place(); }
     if (m.what === 'go') scrollTo({ top: m.part * (document.documentElement.scrollHeight - innerHeight), behavior: 'instant' });

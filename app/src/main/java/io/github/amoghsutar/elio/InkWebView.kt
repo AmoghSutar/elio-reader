@@ -6,8 +6,10 @@ import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.view.MotionEvent
@@ -27,7 +29,7 @@ import kotlin.math.hypot
 import kotlin.math.min
 
 enum class Tool {
-    PEN, HIGHLIGHTER, TEXT, COMMENT, ERASER, HAND;
+    PEN, HIGHLIGHTER, TEXT, COMMENT, ERASER, LASSO, HAND;
     val placesNotes get() = this == TEXT || this == COMMENT
 }
 
@@ -50,6 +52,9 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         fun onTap(note: Note?, pageX: Float, pageY: Float)
         fun onNoteMoved(note: Note, byX: Float, byY: Float)
         fun onScrolled()
+        /** The lasso caught something, or let go of it. */
+        fun onSelected(marks: Set<Mark>)
+        fun onSelectionMoved(marks: Set<Mark>, byX: Float, byY: Float)
         /** The pen went down on the page, or lifted. */
         fun onPen(down: Boolean)
         /** One finger moves the page [up], towards its end, or back down. */
@@ -58,7 +63,7 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
 
     var listener: Listener? = null
     /** True while the pen is down or a note is being dragged. */
-    val isWriting get() = live != null || drag != null
+    val isWriting get() = live != null || drag != null || loop != null
     /** Leaves the notes out, for taking a cover picture. */
     var hideInk = false
 
@@ -69,6 +74,7 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
             setLayerType(if (value) LAYER_TYPE_HARDWARE else LAYER_TYPE_NONE, if (value) Paint().apply { colorFilter = ColorMatrixColorFilter(NIGHT) } else null)
         }
     var tool = Tool.PEN
+        set(value) { field = value; if (value != Tool.LASSO) select(emptySet()) }
     var penColor = Color.BLACK
     var penSize = 2.6f                 // page units
     var highlighterColor = Color.YELLOW
@@ -81,6 +87,7 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
             notes = value.filterIsInstance<Note>()
             built.keys.retainAll(strokes.toSet())
             layouts.keys.retainAll(notes.toSet())
+            if (selected.isNotEmpty()) select(selected.filter { it in value }.toSet())
             invalidate()
         }
     private var strokes: List<InkStroke> = emptyList()
@@ -139,6 +146,7 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         val type = event.getToolType(index)
         val isPen = type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER
 
+        if (lasso(event, index, isPen)) return true
         when (action(event)) {
             MotionEvent.ACTION_DOWN -> {
                 ignoreTouchUntilUp = false
@@ -288,6 +296,116 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         listener?.onErase((x + scrollX) / s, (y + scrollY) / s, ERASER_DP * resources.displayMetrics.density / s)
     }
 
+    // ---- lasso ----
+
+    var selected: Set<Mark> = emptySet()
+        private set
+    /** The pen while it draws the loop, or moves what the loop caught. Points in page units. */
+    private class Loop(val pointerId: Int, val moving: Boolean, val points: MutableList<Pair<Float, Float>>) { var byX = 0f; var byY = 0f }
+    private var loop: Loop? = null
+    private val dashes = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = LASSO }
+
+    fun select(marks: Set<Mark>) {
+        if (marks == selected) return
+        selected = marks
+        listener?.onSelected(marks)
+        invalidate()
+    }
+
+    /** What the selection covers now, in page units. */
+    private fun frame(): RectF? = selected.filter { !it.hidden }.map(::boxOf).reduceOrNull { a, b -> a.apply { union(b) } }?.apply { inset(-8f, -8f) }
+
+    fun boxOf(m: Mark): RectF = when (m) {
+        is InkStroke -> RectF(m.nowX(m.left), m.nowY(m.top), m.nowX(m.right), m.nowY(m.bottom))
+        is Note -> (if (m.comment) MARKER to MARKER else layout(m).run { width.toFloat() to height.toFloat() }).let { (w, h) -> RectF(m.nowX(m.x), m.nowY(m.y), m.nowX(m.x) + w, m.nowY(m.y) + h) }
+    }
+
+    /** True if the pen is busy with the lasso. Fingers go on scrolling. */
+    private fun lasso(event: MotionEvent, index: Int, isPen: Boolean): Boolean {
+        fun at(i: Int) = (event.getX(i) + scrollX) / pageScale to (event.getY(i) + scrollY) / pageScale
+        val now = loop
+        when (action(event)) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (now != null) return true
+                if (tool != Tool.LASSO || !isPen) return false
+                cancelPageTouch(event)
+                val p = at(index)
+                val moving = frame()?.contains(p.first, p.second) == true
+                if (!moving) select(emptySet())
+                loop = Loop(event.getPointerId(index), moving, mutableListOf(p))
+                listener?.onPen(true)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (now == null) return false
+                val i = event.findPointerIndex(now.pointerId)
+                if (i >= 0) {
+                    for (h in 0 until event.historySize) now.points += (event.getHistoricalX(i, h) + scrollX) / pageScale to (event.getHistoricalY(i, h) + scrollY) / pageScale
+                    now.points += at(i)
+                    if (now.moving) { now.byX = now.points.last().first - now.points[0].first; now.byY = now.points.last().second - now.points[0].second }
+                    invalidate()
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
+                if (now == null) return false
+                val cancelled = action(event) == MotionEvent.ACTION_CANCEL
+                if (!cancelled && event.getPointerId(index) != now.pointerId) return true
+                loop = null
+                ignoreTouchUntilUp = event.pointerCount > 1
+                listener?.onPen(false)
+                if (!cancelled) {
+                    now.points += at(index)
+                    if (now.moving) { now.byX = now.points.last().first - now.points[0].first; now.byY = now.points.last().second - now.points[0].second }
+                    if (!now.moving) select(inside(now.points))
+                    else if (hypot(now.byX, now.byY) * pageScale > slop) listener?.onSelectionMoved(selected, now.byX, now.byY)
+                }
+                invalidate()
+                return true
+            }
+        }
+        return now != null
+    }
+
+    /** What lies mostly inside the loop. A tap takes what is under it. */
+    private fun inside(loop: List<Pair<Float, Float>>): Set<Mark> {
+        val visible = marks.filter { !it.hidden }
+        val wide = loop.maxOf { it.first } - loop.minOf { it.first }
+        val high = loop.maxOf { it.second } - loop.minOf { it.second }
+        if (wide < 10 && high < 10) {
+            val (x, y) = loop[0]
+            return setOfNotNull(visible.lastOrNull { if (it is InkStroke) it.touches(x, y, 6f) else boxOf(it).contains(x, y) })
+        }
+        fun within(x: Float, y: Float): Boolean {
+            var odd = false
+            var j = loop.lastIndex
+            for (i in loop.indices) {
+                val (ax, ay) = loop[i]; val (bx, by) = loop[j]
+                if ((ay > y) != (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd
+                j = i
+            }
+            return odd
+        }
+        return visible.filter { m ->
+            if (m is InkStroke) m.points.count { within(m.nowX(it.x), m.nowY(it.y)) } * 2 > m.points.size
+            else boxOf(m).let { within(it.centerX(), it.centerY()) }
+        }.toSet()
+    }
+
+    private fun drawLasso(canvas: Canvas) {
+        val s = pageScale
+        val dp = resources.displayMetrics.density
+        dashes.strokeWidth = 1.8f * dp
+        dashes.pathEffect = DashPathEffect(floatArrayOf(6 * dp, 5 * dp), 0f)
+        loop?.takeIf { !it.moving }?.let { l ->
+            canvas.drawPath(Path().apply { l.points.forEachIndexed { i, (x, y) -> if (i == 0) moveTo(x * s, y * s) else lineTo(x * s, y * s) } }, dashes)
+        }
+        frame()?.let { f ->
+            val x = loop?.byX ?: 0f; val y = loop?.byY ?: 0f
+            canvas.drawRoundRect((f.left + x) * s, (f.top + y) * s, (f.right + x) * s, (f.bottom + y) * s, 10 * dp, 10 * dp, dashes)
+        }
+    }
+
     // ---- notes ----
 
     private fun moveNote(d: Drag, event: MotionEvent) {
@@ -319,13 +437,13 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         val reach = 6 * resources.displayMetrics.density / pageScale
         return notes.lastOrNull {
             val (w, h) = if (it.comment) MARKER to MARKER else layout(it).run { width.toFloat() to height.toFloat() }
-            val left = it.x + it.dx
-            val top = it.y + it.dy
+            val left = it.nowX(it.x)
+            val top = it.nowY(it.y)
             !it.hidden && x in left - reach..left + w + reach && y in top - reach..top + h + reach
         }
     }
 
-    private fun layout(note: Note) = layouts.getOrPut(note) {
+    fun layout(note: Note) = layouts.getOrPut(note) {
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { textSize = TEXT_SIZE; color = note.color }
         val longest = note.text.lines().maxOf { StaticLayout.getDesiredWidth(it, paint) }
         StaticLayout.Builder.obtain(note.text, 0, note.text.length, paint, min(longest + 2, TEXT_WIDTH).toInt().coerceAtLeast(1)).build()
@@ -335,7 +453,8 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         val d = drag?.takeIf { it.note === note }
         canvas.save()
         canvas.scale(pageScale, pageScale)
-        canvas.translate(note.x + note.dx + (d?.byX ?: 0f), note.y + note.dy + (d?.byY ?: 0f))
+        val l = loop?.takeIf { note in selected }
+        canvas.translate(note.nowX(note.x) + (d?.byX ?: l?.byX ?: 0f), note.nowY(note.y) + (d?.byY ?: l?.byY ?: 0f))
         if (note.comment) {
             paint.color = MARKER_FILL
             canvas.drawPath(MARKER_SHAPE, paint)
@@ -371,19 +490,32 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         val top = scrollY / s
         val right = left + width / s
         val bottom = top + height / s
-        for (stroke in strokes) {
-            if (stroke.hidden || stroke.right + stroke.dx < left || stroke.left + stroke.dx > right ||
-                stroke.bottom + stroke.dy < top || stroke.top + stroke.dy > bottom) continue
+        val moved = loop
+        fun seen(m: InkStroke): Boolean {
+            if (m.hidden) return false
+            val x = if (moved != null && m in selected) moved.byX else 0f
+            val y = if (moved != null && m in selected) moved.byY else 0f
+            return m.nowX(m.right) + x >= left && m.nowX(m.left) + x <= right && m.nowY(m.bottom) + y >= top && m.nowY(m.top) + y <= bottom
+        }
+        // The words of one highlight are drawn together, or the colour would be darker where they meet.
+        val (words, others) = strokes.filter(::seen).partition { it.onWord }
+        if (words.isNotEmpty()) canvas.saveLayer(null, highlightPaint.apply { color = Color.BLACK })
+        for ((n, stroke) in (words + others).withIndex()) {
+            if (n == words.size && n > 0) canvas.restore()
             canvas.save()
             canvas.scale(s, s)
-            canvas.translate(stroke.dx, stroke.dy)
+            if (moved != null && stroke in selected) canvas.translate(moved.byX, moved.byY)
+            canvas.translate(stroke.nowX(0f), stroke.nowY(0f))
+            canvas.scale(stroke.k, stroke.k)
             // Multiply keeps the words dark under the highlighter, like real ink on paper.
-            val p = if (stroke.highlighter) highlightPaint else paint
+            val p = if (stroke.highlighter && !stroke.onWord) highlightPaint else paint
             p.color = stroke.color
             canvas.drawPath(built.getOrPut(stroke) { outline(stroke) }, p)
             canvas.restore()
         }
+        if (words.isNotEmpty() && others.isEmpty()) canvas.restore()
         for (note in notes) if (!note.hidden) drawNote(canvas, note)
+        if (tool == Tool.LASSO) drawLasso(canvas)
     }
 
     /**
@@ -393,7 +525,12 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
      * OnePlus Pad 3) the GPU unpacks part of it wrongly, which leaves tall spikes across the page.
      * The outline has the same shape and does not go through that step.
      */
-    private fun outline(stroke: InkStroke): Path {
+    fun outline(stroke: InkStroke): Path {
+        // Words of a highlight in a book are plain bars, so they join without gaps.
+        if (stroke.onWord && stroke.points.size == 2) return Path().apply {
+            val (a, b) = stroke.points
+            addRect(a.x - stroke.size * WORD_END, a.y - stroke.size / 2, b.x + stroke.size * WORD_END, a.y + stroke.size / 2, Path.Direction.CW)
+        }
         val batch = MutableStrokeInputBatch()
         for (p in stroke.points) batch.add(InputToolType.STYLUS, p.x, p.y, p.timeMs, pressure = p.pressure)
         val shape = Stroke(brush(stroke.color, stroke.size, 0.02f, stroke.highlighter), batch).shape
@@ -436,6 +573,9 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
         const val TEXT_SIZE = 18f      // page units, like the rest below
         const val TEXT_WIDTH = 320f
         const val MARKER = 24f
+        /** How far a word's bar reaches past its two points, as a part of its height. */
+        const val WORD_END = .24f
+        private const val LASSO = 0xFF8B6CFF.toInt()
         private const val MARKER_FILL = 0xFFF2A51F.toInt()
         private const val MARKER_LINES = 0xFF2B2118.toInt()
         private val MARKER_SHAPE = Path().apply {

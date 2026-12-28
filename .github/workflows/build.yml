@@ -33,7 +33,7 @@ jobs:
           echo "ELIO_KEY_FILE=$RUNNER_TEMP/elio.p12" >> "$GITHUB_ENV"
           echo "ELIO_KEY_PASSWORD=$password" >> "$GITHUB_ENV"
           echo "KIND=permanent-key" >> "$GITHUB_ENV"
-      - run: ./gradlew testDebugUnitTest lintDebug assembleRelease --stacktrace
+      - run: ./gradlew testDebugUnitTest lintDebug assembleRelease --stacktrace || { grep -A3 'Error:' app/build/lint.txt; exit 1; }
       - name: Name it after its version
         run: |
           version=$(sed -n 's/.*versionName = .*"\([0-9.]*\)".*/\1/p' app/build.gradle.kts)
@@ -90,6 +90,7 @@ jobs:
         if: always()
         run: |
           mkdir shots && cp results/*.png shots/ 2>/dev/null || exit 0
+          sudo apt-get install -qq -y poppler-utils > /dev/null; for f in results/*.pdf; do pdftoppm -r 96 -f 1 -l 1 -png "$f" "shots/$(basename "$f" .pdf)"; done
           cd shots
           for f in *.png; do convert "$f" -resize '1400x1400>' -quality 82 "${f%.png}.jpg" && rm "$f"; done
           git init -q -b test-screenshots

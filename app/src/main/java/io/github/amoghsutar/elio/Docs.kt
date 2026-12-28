@@ -2,6 +2,7 @@ package io.github.amoghsutar.elio
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
@@ -62,6 +63,7 @@ class Docs(private val context: Context, private val folder: File) {
             val input = context.contentResolver.openInputStream(from) ?: throw java.io.IOException("the file cannot be read")
             DigestInputStream(input, digest).use { i -> temp.outputStream().use { i.copyTo(it) } }
             val kind = kindOf(name, mime, temp) ?: throw UnknownKind(name)
+            if (kind == "book") try { Epub(temp).check() } catch (e: Epub.Protected) { throw e } catch (e: Exception) { throw UnknownKind(name) }
             val hash = digest.digest().take(16).joinToString("") { "%02x".format(it) }
             val home = File(folder, hash)
             if (!File(home, "info.json").exists()) {
@@ -70,7 +72,8 @@ class Docs(private val context: Context, private val folder: File) {
                 File(home, "info.json").writeText(JSONObject().put("name", name).put("mime", mime).put("kind", kind)
                     .put("size", File(home, "source").length()).toString())
             }
-            return Imported("https://d$hash.$HOST/", kind, name.substringBeforeLast('.').ifBlank { name })
+            val title = if (kind == "book") Epub(File(home, "source")).title() else null
+            return Imported("https://d$hash.$HOST/", kind, title ?: name.substringBeforeLast('.').ifBlank { name })
         } finally {
             temp.delete()
         }
@@ -90,8 +93,11 @@ class Docs(private val context: Context, private val folder: File) {
                 pdf != null && path.isEmpty() -> asset("viewer.html")
                 pdf != null && path == "file.pdf" -> answer("application/pdf", pdf.inputStream())
                 pdf != null && Regex("""[\w-]+\.(js|mjs|css)|(cmaps|standard_fonts)/[\w.-]+""").matches(path) -> asset(path)
+                kind == "book" && path == "file.epub" -> answer("application/epub+zip", File(home, "source").inputStream())
+                kind == "book" && Regex("""(book|epub|unzip|show)\.(js|css)""").matches(path) -> asset(path, "book")
                 path.isNotEmpty() -> null
                 missing(url.toString()) == Missing.FILE -> answer("text/html", asPage(context.getString(R.string.not_downloaded)).byteInputStream(), "utf-8")
+                kind == "book" -> asset("viewer.html", "book")
                 kind == "html" -> answer("text/html", File(home, "source").inputStream())
                 kind == "text" -> answer("text/html", asPage(File(home, "source").readText()).byteInputStream(), "utf-8")
                 else -> answer("text/html", asPage(context.getString(when (missing(url.toString())) {
@@ -101,11 +107,11 @@ class Docs(private val context: Context, private val folder: File) {
         }.getOrNull() ?: WebResourceResponse("text/plain", "utf-8", 404, "Not found", emptyMap(), "".byteInputStream())
     }
 
-    private fun asset(path: String): WebResourceResponse {
+    private fun asset(path: String, from: String = "pdf"): WebResourceResponse {
         val mime = when (path.substringAfterLast('.')) {
             "html" -> "text/html"; "js", "mjs" -> "text/javascript"; "css" -> "text/css"; else -> "application/octet-stream"
         }
-        return answer(mime, context.assets.open("pdf/$path"), if (mime.startsWith("text")) "utf-8" else null)
+        return answer(mime, context.assets.open("$from/$path"), if (mime.startsWith("text")) "utf-8" else null)
     }
 
     private fun answer(mime: String, body: InputStream, charset: String? = null) = WebResourceResponse(mime, charset, 200, "OK", emptyMap(), body)
@@ -118,8 +124,13 @@ class Docs(private val context: Context, private val folder: File) {
             <style>body{max-width:44em;margin:48px auto;padding:0 28px;font:19px/1.65 serif;color:#1b1b1d;background:#fffffb}p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 1.1em}</style>$paragraphs"""
     }
 
-    /** The first page as a cover. Null for protected or damaged files. */
-    fun firstPage(url: String): Bitmap? = runCatching {
+    fun isBook(url: String) = folderFor(url)?.let(::info)?.optString("kind") == "book"
+    fun hasPicture(url: String) = pdfFor(url) != null || isBook(url) && File(folderFor(url)!!, "source").exists()
+
+    /** The first page or the book's cover. Null for protected or damaged files. */
+    fun firstPage(url: String): Bitmap? = if (isBook(url)) runCatching {
+        Epub(File(folderFor(url)!!, "source")).cover()?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+    }.getOrNull() else runCatching {
         PdfRenderer(ParcelFileDescriptor.open(pdfFor(url)!!, ParcelFileDescriptor.MODE_READ_ONLY)).use { pdf ->
             pdf.openPage(0).use { page ->
                 Bitmap.createBitmap(Covers.WIDTH, (Covers.WIDTH.toFloat() * page.height / page.width).toInt().coerceIn(1, 4000), Bitmap.Config.ARGB_8888).also {
@@ -142,10 +153,10 @@ class Docs(private val context: Context, private val folder: File) {
         /** Kinds that need Google Drive before they can be read. */
         val OFFICE = setOf("doc", "sheet", "slides")
 
-        private val KINDS = mapOf("pdf" to "pdf", "html" to "html", "htm" to "html", "txt" to "text", "md" to "text",
+        private val KINDS = mapOf("pdf" to "pdf", "html" to "html", "htm" to "html", "txt" to "text", "md" to "text", "epub" to "book",
             "doc" to "doc", "docx" to "doc", "odt" to "doc", "rtf" to "doc", "xls" to "sheet", "xlsx" to "sheet", "ods" to "sheet", "csv" to "sheet",
             "ppt" to "slides", "pptx" to "slides", "odp" to "slides")
-        private val MIMES = mapOf("application/pdf" to "pdf", "text/html" to "html", "text/plain" to "text", "text/markdown" to "text",
+        private val MIMES = mapOf("application/pdf" to "pdf", "text/html" to "html", "text/plain" to "text", "text/markdown" to "text", "application/epub+zip" to "book",
             "application/msword" to "doc", "application/vnd.openxmlformats-officedocument.wordprocessingml.document" to "doc",
             "application/vnd.oasis.opendocument.text" to "doc", "application/rtf" to "doc", "text/rtf" to "doc",
             "application/vnd.ms-excel" to "sheet", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" to "sheet",

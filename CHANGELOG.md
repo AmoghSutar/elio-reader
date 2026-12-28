@@ -1,5 +1,13 @@
 # What changed
 
+## 0.8.0
+
+- Ebooks (EPUB) with chapters, contents and text size. Your notes and highlights stay on their words, whatever the size or device.
+- Search finds words inside pages, PDFs, books and your own notes, and takes you to the spot.
+- A lasso: circle notes to move, copy, recolour or delete them.
+- Make a PDF of any page, file or book with your notes on it.
+- Links you add on your computer are saved offline by your phone or tablet at the next sync.
+
 ## 0.7.0
 
 - A floating toolbar. Drag it to any edge, or fold it into one button. It fades while the pen writes.

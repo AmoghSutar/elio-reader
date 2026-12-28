@@ -10,13 +10,23 @@ adb() { timeout "${LIMIT:-30}" "$ADB" "$@"; }
 sleep 20      # let the first start settle
 LIMIT=120 adb install -r app/build/outputs/apk/debug/app-debug.apk
 LIMIT=120 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+# Now and then the emulator's own drawing code (libhwui) falls over while a finished test closes the app.
+# Such a run says nothing, so it is repeated. Any other failure counts.
 run() {
+  for try in 1 2 3; do
+    once "$@" && return 0
+    grep -q 'libhwui.so.*DrawFrameTask' "results/$1-${2:-tablet}.log" || return 1
+    echo "::notice::The emulator crashed while closing $1. Trying again."
+  done
+  return 1
+}
+once() {
   adb shell am force-stop com.google.android.apps.nexuslauncher
   adb logcat -c
   echo "== $1 ${2:-tablet} $(date +%T)"
   LIMIT=200 adb shell am instrument -w -e class "io.github.amoghsutar.elio.PenTest#$1" -e tag "${2:-tablet}" \
     io.github.amoghsutar.elio.test/androidx.test.runner.AndroidJUnitRunner | tee "results/$1-${2:-tablet}.txt"
-  adb logcat -d -s ELIO:I TestRunner:I ActivityTaskManager:W AndroidRuntime:E chromium:E | tail -60 | tee "results/$1-${2:-tablet}.log"
+  adb logcat -d -b main,system,crash -s libc:F DEBUG:F ELIO:I TestRunner:I ActivityTaskManager:W AndroidRuntime:E chromium:E | tail -90 | tee "results/$1-${2:-tablet}.log"
   if ! grep -q '^OK (' "results/$1-${2:-tablet}.txt"; then
     adb exec-out screencap -p > "results/failed-$1-${2:-tablet}.png"
     adb shell am force-stop io.github.amoghsutar.elio
@@ -30,6 +40,9 @@ run savedPageWorksWithoutTheSite || own=1
 run thicknessButtonsLookDifferent || own=1
 run pdfIsReadWrittenOnAndRemembered || own=1
 run notesTravelBetweenDevices || own=1
+run bookNotesStayOnTheirWords || own=1
+run lassoMovesAndDeletes || own=1
+run exportsWithNotes || own=1
 run toolbarFloatsAndThePenNeverTypes || own=1
 run screens || own=1
 # The same at the size of a large phone.

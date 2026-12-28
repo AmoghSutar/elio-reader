@@ -60,6 +60,7 @@ class HomeScreen(activity: Activity, covers: File, private val onAction: (JSONOb
 
     fun show(state: JSONObject) = run("home.update($state)")
     fun offer(url: String) = run("home.offer(${JSONObject.quote(url)})")
+    fun found(text: String, list: JSONArray) = run("home.found(${JSONObject.quote(text)}, $list)")
     fun toast(text: String) = run("home.toast(${JSONObject.quote(text)})")
     fun back(then: (Boolean) -> Unit) = evaluateJavascript("home.back()") { then(it == "true") }
 

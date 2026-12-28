@@ -1,4 +1,4 @@
-// Reads the reader's ELIO folder on Google Drive. Nothing in here can change or delete anything.
+// Reads the reader's ELIO folder on Google Drive and adds new files to it. Nothing in here changes or deletes what is already there.
 const CLIENT = '389929899203-h5hvfej7vctikmmisclbkbelnp5u794l.apps.googleusercontent.com';
 const API = 'https://www.googleapis.com/drive/v3/';
 const STORE = 'elio-files';
@@ -56,10 +56,15 @@ export async function list() {
     all.push(...o.files); page = o.nextPageToken;
   } while (page);
   const files = new Map();
+  // Google's list can be a few seconds behind what was just added here.
+  for (const f of fresh) if (!all.some(x => x.id === f.id)) all.push(f);
   all.sort((a, b) => a.createdTime < b.createdTime ? -1 : 1);
   for (const f of all) {
     const id = f.appProperties.key + '/' + f.appProperties.part, version = Number(f.appProperties.version || 0), old = files.get(id);
-    if (!old || version > old.version) files.set(id, { id: f.id, md5: f.md5Checksum, size: Number(f.size), version });
+    const file = { id: f.id, md5: f.md5Checksum, size: Number(f.size), version };
+    // Something removed and added again has two descriptions until a device has merged them.
+    file.all = [...(old?.all || []), file];
+    if (!old || version > old.version) files.set(id, file); else old.all = file.all;
   }
   return files;
 }
@@ -81,4 +86,73 @@ export async function tidy(files) {
   const kept = await store(); if (!kept) return;
   const now = new Set([...files.values()].map(place));
   for (const r of await kept.keys()) if (!now.has(r.url)) await kept.delete(r);
+}
+
+// ---- adding ----
+
+const FIELDS = 'id,size,appProperties,md5Checksum,createdTime', UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
+const fresh = [];
+
+/** Sends one request with a body. XMLHttpRequest, because it can say how far an upload is. */
+function send(method, url, headers, body, progress) {
+  return new Promise((done, fail) => {
+    const x = new XMLHttpRequest();
+    x.open(method, url);
+    x.setRequestHeader('Authorization', 'Bearer ' + sessionStorage.elioToken);
+    for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v);
+    if (progress) x.upload.onprogress = e => { if (e.lengthComputable) progress(e.loaded / e.total); };
+    x.onload = () => done(x);
+    x.onerror = () => fail(new Error('Google Drive cannot be reached. Check your internet connection.'));
+    x.send(body);
+  });
+}
+async function post(method, url, headers, body, progress) {
+  for (let tries = 0; ; tries++) {
+    if (!signedIn()) throw new NeedsSignIn();
+    const x = await send(method, url, headers, body, progress);
+    if (x.status >= 200 && x.status < 300) return x;
+    if (x.status === 401) { delete sessionStorage.elioToken; throw new NeedsSignIn(); }
+    let error = null; try { error = JSON.parse(x.responseText).error; } catch (e) { /* no reason given */ }
+    const reason = error?.errors?.[0]?.reason || '';
+    if ((x.status === 429 || x.status >= 500 || /ateLimit/.test(reason)) && tries < 3) { await wait(900 * 2 ** tries); continue; }
+    throw new Error(reason === 'storageQuotaExceeded' ? 'Your Google Drive is full.' : error?.message || `Google Drive answered with error ${x.status}`);
+  }
+}
+async function upload(about, blob, type, progress) {
+  if (blob.size < 4e6) {
+    const mark = 'elio' + crypto.randomUUID();
+    const body = new Blob([`--${mark}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(about)}\r\n--${mark}\r\nContent-Type: ${type}\r\n\r\n`, blob, `\r\n--${mark}--`]);
+    return JSON.parse((await post('POST', `${UPLOAD}?uploadType=multipart&fields=${FIELDS}`, { 'Content-Type': 'multipart/related; boundary=' + mark }, body, progress)).responseText);
+  }
+  const start = await post('POST', `${UPLOAD}?uploadType=resumable&fields=${FIELDS}`, { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': type }, JSON.stringify(about));
+  const to = start.getResponseHeader('Location');
+  if (!to || !to.startsWith('https://www.googleapis.com/')) throw new Error('Google Drive did not start the upload.');
+  return JSON.parse((await post('PUT', to, { 'Content-Type': type }, blob, progress)).responseText);
+}
+
+let folder = null;
+/** The ELIO folder, made on the first use like the app does. */
+async function home() {
+  if (folder) return folder;
+  const o = await (await get('files?' + new URLSearchParams({ spaces: 'drive', q: "trashed = false and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='elio' and value='folder' }", fields: 'files(id,createdTime)' }))).json();
+  const old = o.files.sort((a, b) => a.createdTime < b.createdTime ? -1 : 1)[0];
+  folder = old?.id || JSON.parse((await post('POST', API + 'files?fields=id', { 'Content-Type': 'application/json; charset=UTF-8' },
+    JSON.stringify({ name: 'ELIO', mimeType: 'application/vnd.google-apps.folder', appProperties: { elio: 'folder' } }))).responseText).id;
+  return folder;
+}
+
+const ENDS = { cover: 'jpg', view: 'pdf', doc: 'file', copy: 'zip' };
+/** Adds one new file to the library. */
+export async function add(key, part, version, blob, type, progress) {
+  const f = await upload({ name: `${key}.${part}.${ENDS[part] || 'json'}`, parents: [await home()], appProperties: { elio: '1', key, part, version: String(version) } }, blob, type, progress);
+  fresh.push(f);
+  await (await store())?.put(place({ md5: f.md5Checksum }), new Response(blob)).catch(() => {});
+}
+
+/** Lets Google Drive turn an Office file into a PDF. The Google document it needs for that is deleted right away. */
+export async function convert(blob, name, kind, type) {
+  const google = { sheet: 'spreadsheet', slides: 'presentation' }[kind] || 'document';
+  const made = await upload({ name: 'ELIO is converting ' + name, mimeType: 'application/vnd.google-apps.' + google, parents: [await home()] }, blob, type);
+  try { return await (await get(`files/${made.id}/export?mimeType=application/pdf`)).blob(); }
+  finally { await send('DELETE', API + 'files/' + made.id, {}, null).catch(() => {}); }
 }

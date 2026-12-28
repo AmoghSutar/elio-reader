@@ -10,8 +10,8 @@ android {
         applicationId = "io.github.amoghsutar.elio"
         minSdk = 29
         targetSdk = 36
-        versionCode = (findProperty("elioCode") as String?)?.toInt() ?: 8
-        versionName = findProperty("elioName") as String? ?: "0.7.0"
+        versionCode = (findProperty("elioCode") as String?)?.toInt() ?: 9
+        versionName = findProperty("elioName") as String? ?: "0.8.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // The permanent key lives only in GitHub's secret storage. Without it, a temporary debug key is used.
@@ -32,6 +32,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlin { jvmToolchain(17) }
+    lint { textReport = true; textOutput = file("build/lint.txt") }
     testOptions.unitTests.all { it.testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL } }
 }
 

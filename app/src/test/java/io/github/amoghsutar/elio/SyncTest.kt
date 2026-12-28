@@ -77,6 +77,54 @@ class SyncTest {
     private val u = "https://x.org/"
     private fun note(text: String, anchor: Anchor? = null) = Note(true, 1.5f, 2.25f, -1, text, anchor)
 
+    @Test fun wordsTravelAndHighlightsCountOnce() {
+        val drive = FakeDrive()
+        val a = Device("a", drive); val b = Device("b", drive)
+        a.page(u, 5); File(a.root, "text").mkdirs(); File(a.root, "text/${InkStore.nameFor(u)}.txt").writeText("Seeds wait\nunder the snow until\u000cthe second page")
+        a.sync(); b.sync()
+        val index = TextIndex(File(b.root, "text"))
+        val hit = index.find("the  SNOW until", listOf(InkStore.nameFor(u))) { "" }.single()
+        assertEquals(listOf("under ", "the snow until", "", 1), listOf(hit.before, hit.match, hit.after, hit.page))
+        assertEquals(2, index.find("second", listOf(InkStore.nameFor(u))) { "my own words" }.single().page)
+        assertEquals(0, index.find("own words", listOf(InkStore.nameFor(u))) { "my own words" }.single().page)
+        assertTrue(index.find("winter", listOf(InkStore.nameFor(u))) { "" }.isEmpty())
+        fun word(n: Int) = InkStroke(-1, 20f, listOf(InkPoint(n.toFloat(), 1f, .5f, 0)), Anchor("w:$n@20", 0, 1f, 2f), highlighter = true)
+        assertEquals(3, InkDocument(u, 1, mutableListOf(word(4), word(5), word(6), word(9), note("x"))).count)
+        a.library.remove(a.library.find(u)!!, 9); a.sync(); b.sync()
+        assertFalse(File(b.root, "text/${InkStore.nameFor(u)}.txt").exists()); assertEquals(0, drive.files.values.count { it.file.part == "text" })
+    }
+
+    @Test fun epubDetails() {
+        val f = temp.newFile("b.epub")
+        java.util.zip.ZipOutputStream(f.outputStream()).use { z -> for ((n, t) in mapOf("META-INF/container.xml" to "<rootfile full-path='a/b.opf'/>",
+            "a/b.opf" to "<opf:package><dc:title id='t'>Tom &amp; J&#246;rg</dc:title><opf:item id='i' href='../img/c%20c.png' media-type='image/png' properties='cover-image'/><opf:item href='x.xhtml' id='x' media-type='application/xhtml+xml'/><opf:itemref idref='x'/></opf:package>",
+            "img/c c.png" to "PIC", "a/x.xhtml" to "<html><head><title>no</title></head><body><p>One <b>two</b>&nbsp;three</p><p>Four</p></body></html>")) { z.putNextEntry(java.util.zip.ZipEntry(n)); z.write(t.toByteArray()); z.closeEntry() } }
+        Epub(f).run { check(); assertEquals("Tom & Jörg", title()); assertEquals("PIC", String(cover()!!)); assertEquals("One two three\nFour", text()) }
+    }
+
+    /** What docs/app/add.js uploads must be understood, and saved by a device exactly once. */
+    @Test fun addedOnAComputer() {
+        val drive = FakeDrive()
+        val a = Device("a", drive); val b = Device("b", drive)
+        a.sync(); b.sync()
+        val key = InkStore.nameFor(u)
+        fun put(part: String, version: Long, text: String) = drive.create(key, part, version, temp.newFile().apply { writeText(text) })
+        put("meta", 0, """{"url":"$u","aliases":[],"kind":"web","title":"X","renamed":false,"added":50,"opened":0,"favourite":false,"status":"TO_READ","groups":["Study"],"progress":0,"width":0,"changedAt":50,"notedAt":0,"wanted":true}""")
+        a.sync()
+        assertTrue(a.library.find(u)!!.wanted && "Study" in a.library.find(u)!!.groups)
+        a.copy(u, "page", 60); a.library.find(u)!!.apply { wanted = false; changedAt = 60 }
+        a.sync(); b.sync()
+        assertFalse(b.library.find(u)!!.wanted)
+        assertEquals(a.view(), b.view())
+        // Removed on a device, then added again on the computer: a second description next to the tombstone.
+        a.library.remove(a.library.find(u)!!, 70); a.sync(); b.sync()
+        assertNull(b.library.find(u))
+        put("meta", 0, """{"url":"$u","aliases":[],"kind":"web","title":"Again","added":80,"changedAt":80,"wanted":true}""")
+        b.sync(); a.sync()
+        assertEquals("Again", a.library.find(u)?.title); assertEquals(a.view(), b.view())
+        assertEquals(1, drive.files.values.count { it.file.part == "meta" })
+    }
+
     @Test fun aNewDeviceGetsEverything() {
         val drive = FakeDrive()
         val a = Device("a", drive); val b = Device("b", drive)
