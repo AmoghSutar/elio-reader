@@ -16,7 +16,7 @@ run() {
   echo "== $1 ${2:-tablet} $(date +%T)"
   LIMIT=200 adb shell am instrument -w -e class "io.github.amoghsutar.elio.PenTest#$1" -e tag "${2:-tablet}" \
     io.github.amoghsutar.elio.test/androidx.test.runner.AndroidJUnitRunner | tee "results/$1-${2:-tablet}.txt"
-  adb logcat -d -s ELIO:I TestRunner:I ActivityTaskManager:W AndroidRuntime:E chromium:E | tail -60 | tee "results/$1-${2:-tablet}.log"
+  adb logcat -d -b main,system,crash -s libc:F DEBUG:F ELIO:I TestRunner:I ActivityTaskManager:W AndroidRuntime:E chromium:E | tail -90 | tee "results/$1-${2:-tablet}.log"
   if ! grep -q '^OK (' "results/$1-${2:-tablet}.txt"; then
     adb exec-out screencap -p > "results/failed-$1-${2:-tablet}.png"
     adb shell am force-stop io.github.amoghsutar.elio
