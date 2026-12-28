@@ -1,6 +1,6 @@
 // ELIO on a computer: the library from Google Drive, to read and to add to. The phone and tablet do all the writing.
 import * as drive from './drive.js';
-import { unzip } from './unzip.js';
+import { unzip } from './shared/book/unzip.js';
 import { ACCEPT, OFFICE, describeFile, describeLink, pageKey } from './add.js';
 
 const $ = id => document.getElementById(id), home = window.home, PDF_WIDTH = 900;
@@ -129,7 +129,7 @@ async function start(it, scripts = true) {
   open?.port?.close();
   const me = open = { item: it, scripts, asked: false };
   document.title = it.name + ' · ELIO';
-  $('home').hidden = true; $('reader').hidden = false; $('link').hidden = $('track').hidden = true;
+  $('home').hidden = true; $('reader').hidden = false; $('link').hidden = $('track').hidden = $('chapters').hidden = $('contents').hidden = true;
   $('title').textContent = it.name;
   $('original').hidden = it.kind !== 'web'; if (it.kind === 'web' && isWeb(it.url)) $('original').href = it.url;
   $('paper').replaceChildren();
@@ -144,15 +144,16 @@ async function start(it, scripts = true) {
     if (open !== me) return;
     const place = (() => { try { return JSON.parse(it.place); } catch (e) { return null; } })();
     const message = { ink, place, url: it.url, scripts, hidden: $('ink').getAttribute('aria-pressed') === 'false' };
-    const pdf = partFor(it.kind) === 'view' || it.kind === 'pdf';
-    if (pdf) message.pdf = await blob.arrayBuffer();
+    const pdf = partFor(it.kind) === 'view' || it.kind === 'pdf', book = it.kind === 'book';
+    if (book) Object.assign(message, { book: await blob.arrayBuffer(), textSize: textSize() });
+    else if (pdf) message.pdf = await blob.arrayBuffer();
     else if (it.kind === 'web') message.files = await unzip(blob);
     else if (it.kind === 'text') message.text = await blob.text();
     else message.html = await blob.arrayBuffer();
-    if (!pdf) message.script = await (await fetch('shared/elio.js')).text();
+    if (!pdf && !book) message.script = await (await fetch('shared/elio.js')).text();
     if (open !== me) return;
     me.width = pdf ? PDF_WIDTH : it.inkWidth || it.width || 1100;
-    me.pdf = pdf;
+    me.pdf = pdf; me.book = book;
     frame(me, message);
   } catch (e) {
     if (open !== me) return;
@@ -170,7 +171,7 @@ function frame(me, message) {
   f.setAttribute('sandbox', me.pdf ? 'allow-scripts allow-modals' : 'allow-scripts');
   f.referrerPolicy = 'no-referrer';
   f.title = me.item.name;
-  f.src = me.pdf ? 'frame/pdf.html' : 'frame/page.html';
+  f.src = me.book ? 'frame/book.html' : me.pdf ? 'frame/pdf.html' : 'frame/page.html';
   me.frame = f; me.message = message;
   $('paper').append(f);
   fit();
@@ -179,7 +180,7 @@ function frame(me, message) {
 addEventListener('message', e => {
   const me = open;
   if (!me?.frame || e.source !== me.frame.contentWindow || e.data !== 'elio-ready') return;
-  if (me.asked) return me.scripts && !me.pdf ? start(me.item, false) : undefined;    // the page reloaded itself: show it without its scripts
+  if (me.asked) return me.scripts && !me.pdf && !me.book ? start(me.item, false) : undefined;    // the page reloaded itself: show it without its scripts
   me.asked = true;
   const { port1, port2 } = new MessageChannel();
   me.port = port1;
@@ -194,6 +195,8 @@ function heard(me, m) {
   if ((m.what === 'empty' || m.what === 'failed') && me.scripts) start(me.item, false);
   if (m.what === 'at') { me.at = m; thumb(); }
   if (m.what === 'escape') leave();
+  if (m.what === 'textSize') { keep('elioTextSize', m.size); fit(); }
+  if (m.what === 'contents') { me.contents = m.contents; $('chapters').hidden = !m.contents.length; }
   if (m.what === 'link' && typeof m.url === 'string' && /^(https?|mailto):/i.test(m.url)) {
     const s = document.createElement('span'); s.textContent = m.url.replace(/^https?:\/\//, '');
     $('link').replaceChildren(s, linkTo(m.url, 'Open')); $('link').hidden = false;
@@ -205,7 +208,14 @@ $('link').addEventListener('click', e => { if (e.target.tagName === 'A') $('link
 /** The page keeps the width it had when it was written on, so every line breaks in the same place. Size is only a magnifier. */
 function fit() {
   if (!open?.frame) return;
-  const stage = $('stage'), kind = open.pdf ? 'elioSizePdf' : 'elioSizePage';
+  const stage = $('stage');
+  if (open.book) {      // the text itself changes size, so the page is simply as wide as the window
+    open.zoom = 1; $('paper').style.width = '100%';
+    Object.assign(open.frame.style, { width: '100%', height: '100%', transform: '' });
+    $('size').textContent = Math.round(textSize() * 5) + '%';
+    return thumb();
+  }
+  const kind = open.pdf ? 'elioSizePdf' : 'elioSizePage';
   const normal = Math.min(stage.clientWidth / open.width, open.pdf ? 1.15 : 1), by = Number(localStorage[kind]) || 1, z = open.zoom = normal * by;
   $('paper').style.width = open.width * z + 'px';
   Object.assign(open.frame.style, { width: open.width + 'px', height: stage.clientHeight / z + 'px', transform: `scale(${z})` });
@@ -213,7 +223,9 @@ function fit() {
   open.port?.postMessage({ what: 'zoom', zoom: z });
   thumb();
 }
+const textSize = () => Number(localStorage.elioTextSize) || 20;
 function resize(step) {
+  if (open.book) return open.port?.postMessage({ what: 'textSize', size: step ? textSize() + Math.sign(step) * 2 : 20 });
   const kind = open.pdf ? 'elioSizePdf' : 'elioSizePage', now = Number(localStorage[kind]) || 1;
   keep(kind, step ? Math.min(3, Math.max(.5, Math.round((now + step) * 10) / 10)) : undefined);
   fit();
@@ -241,6 +253,15 @@ dark(localStorage.elioNight === '1');
 $('back').addEventListener('click', leave);
 $('ink').addEventListener('click', () => { const on = $('ink').getAttribute('aria-pressed') === 'false'; press($('ink'), on); open?.port?.postMessage({ what: 'ink', on }); });
 $('night').addEventListener('click', () => { const on = $('night').getAttribute('aria-pressed') === 'false'; dark(on); keep('elioNight', on ? '1' : '0'); });
+$('chapters').addEventListener('click', () => {
+  const box = $('contents');
+  if (!box.hidden) { box.hidden = true; return; }
+  box.replaceChildren(...open.contents.map(c => {
+    const b = document.createElement('button'); b.textContent = c.title; b.style.paddingLeft = 18 + c.depth * 20 + 'px';
+    b.addEventListener('click', () => { open.port.postMessage({ what: 'chapter', id: c.id }); box.hidden = true; open.frame.focus(); }); return b;
+  }));
+  box.hidden = false;
+});
 $('smaller').addEventListener('click', () => resize(-.1));
 $('bigger').addEventListener('click', () => resize(.1));
 $('size').addEventListener('click', () => resize(0));

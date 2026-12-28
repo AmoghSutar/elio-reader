@@ -57,6 +57,23 @@ held = dict(text=f'Paragraph 5. {words}'[:80], n=0, x=8, y=100)
 ink = dict(format=2, url=SITE, layoutWidth=1000, strokes=[stroke(60, 115, True, held), stroke(300, 60)],
            notes=[dict(comment=True, x=700, y=100, color=-1, text='A <b>comment</b>'), dict(comment=False, x=500, y=80, color=-65536, text='Typed')])
 
+def epub(locked=False):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('mimetype', 'application/epub+zip')
+        z.writestr('META-INF/container.xml', '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/b.opf"/></rootfiles></container>')
+        if locked: z.writestr('META-INF/encryption.xml', '<encryption xmlns:e="http://www.w3.org/2001/04/xmlenc#"><e:EncryptedData><e:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/></e:EncryptedData></encryption>')
+        z.writestr('OEBPS/b.opf', '<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>The Garden</dc:title><dc:language>en</dc:language></metadata><manifest>'
+            '<item id="n" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="s" href="s.css" media-type="text/css"/><item id="p" href="my%20pic.jpg" media-type="image/jpeg"/>'
+            + ''.join(f'<item id="c{i}" href="t/c{i}.xhtml" media-type="application/xhtml+xml"/>' for i in range(3)) + '</manifest><spine>' + ''.join(f'<itemref idref="c{i}"/>' for i in range(3)) + '</spine></package>')
+        z.writestr('OEBPS/nav.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>' + ''.join(f'<li><a href="t/c{i}.xhtml#h">Chapter {i}</a></li>' for i in range(3)) + '</ol></nav></body></html>')
+        z.writestr('OEBPS/s.css', 'body{color:rgb(20,30,40);font-size:9px} h1{font-size:32px;color:rgb(200,0,0)} p.a:first-child{font-weight:bold}')
+        z.writestr('OEBPS/my pic.jpg', (DOCS / 'home.jpg').read_bytes())
+        for i in range(3): z.writestr(f'OEBPS/t/c{i}.xhtml', f'<html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="../s.css"/></head><body onload="top.x=1"><h1 id="h">Chapter {i}</h1><script>window.bad=1</script><img src="../my%20pic.jpg" onerror="window.bad=1" width="200"/><p><a href="c2.xhtml#h">to the end</a></p>'
+            + ''.join(f'<p>Chapter {i}, paragraph {j}. {words}</p>' for j in range(30)) + '</body></html>')
+    return out.getvalue()
+
+
 listing, bodies = [], {}
 def add(key, part, body):
     body = data(body); bodies[f'{key}-{part}'] = body
@@ -130,6 +147,29 @@ with sync_playwright() as p:
     web.click('.card:has-text("Only a link") .open'); web.wait_for_selector('#note:has-text("Not saved yet")'); web.click('#back')
     read('Blanks itself'); web.wait_for_timeout(2500); assert len(web.frames[-1].inner_text('body')) > 5000, 'a page that blanks itself must be shown without scripts'
     web.reload(); web.wait_for_selector('#paper iframe'); web.click('#back')
+    # A book: chapters, contents, its own style, and ink that stays on its word at another text size.
+    add('b1', 'meta', meta('https://d' + 'c' * 32 + '.elio.local/', 'The Garden', 'book')); add('b1', 'doc', epub())
+    add('b2', 'meta', meta('https://d' + 'd' * 32 + '.elio.local/', 'Locked', 'book')); add('b2', 'doc', epub(locked=True))
+    word = 40; add('b1', 'ink', dict(format=2, url='x', layoutWidth=1000, notes=[], strokes=[dict(color=-8960, size=30, highlighter=True, anchor=dict(text=f'w:{word}@20', n=0, x=100, y=200), points=[100, 215, .5, 0, 180, 215, .5, 90])]))
+    web.reload(); web.wait_for_selector('.card:has-text("The Garden")')
+    book = read('The Garden')
+    look = book.evaluate('[getComputedStyle(document.querySelector("h1")).color, getComputedStyle(document.querySelector("h1")).fontSize, getComputedStyle(document.querySelector("p")).fontSize, window.bad ?? 0, document.querySelector("img").naturalWidth > 0]')
+    assert look == ['rgb(200, 0, 0)', '40px', '20px', 0, True], look
+    word_now = lambda: book.evaluate("() => { const [x, y, k] = __elio.locate([{ text: 'w:%d@20' }])[0]; return [x - scrollX, y - scrollY, k]; }" % word)
+    def patch():
+        shot = Image.open(io.BytesIO(web.screenshot())).convert('RGB')
+        hits = [(x, y) for y in range(62, shot.height) for x in range(0, shot.width, 2) if (lambda c: abs(c[0] - 255) + abs(c[1] - 221) + c[2] < 24)(shot.getpixel((x, y)))]
+        assert hits, 'the highlight is not on the screen'
+        return min(h[0] for h in hits), min(h[1] for h in hits), max(h[0] for h in hits)
+    first, box = patch(), word_now(); assert abs(first[0] - box[0]) < 12 and abs(first[1] - 60 - box[1]) < 6 and box[2] == 1, (first, box)
+    for _ in range(5): web.click('#bigger')
+    web.wait_for_timeout(500); larger, box = patch(), word_now()
+    assert abs(larger[0] - box[0]) < 16 and abs(larger[1] - 60 - box[1]) < 8 and box[2] == 1.5 and (larger[2] - larger[0]) / (first[2] - first[0]) > 1.35, (first, larger, box)
+    marked = book.evaluate("() => { const p = document.querySelectorAll('#c0 p')[3], r = p.getClientRects()[0], y = r.top + scrollY + 20; return __elio.words([[r.left + 5, y], [r.left + r.width / 2, y]]).map(w => w.text); }")
+    assert len(marked) > 3 and all(int(b[2:].split('@')[0]) == int(a[2:].split('@')[0]) + 1 for a, b in zip(marked, marked[1:])), marked
+    web.click('#chapters'); web.screenshot(path='/tmp/book.png'); web.click('#contents button:has-text("Chapter 2")'); web.wait_for_timeout(300)
+    assert abs(book.evaluate('document.getElementById("c2-h").getBoundingClientRect().top')) < 3
+    web.click('#back'); assert 'copy protected' in read('Locked').inner_text('body'); web.click('#back')
     # Adding: a file into a group, the same file again, a Word file, a link from the bookmark, and something removed before.
     web.click('#add'); web.click('#sheet .row:has-text("Study")')
     with web.expect_file_chooser() as pick: web.click('text=Choose files')

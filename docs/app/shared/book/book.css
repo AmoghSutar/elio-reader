@@ -1,0 +1,14 @@
+:root { --size: 20px; }
+html { background: #FFFFFB; color: #1B1B1D; -webkit-text-size-adjust: none; text-size-adjust: none; }
+body { margin: 0; }
+#book { box-sizing: border-box; max-width: calc(var(--size) * 37); margin: 0 auto; padding: 56px max(28px, 5vw) 40vh; font: var(--size)/1.6 Literata, "Noto Serif", Georgia, serif; overflow-wrap: break-word; }
+.chapter + .chapter { margin-top: 3.2em; }
+.chapter :is(p, li, blockquote) { font-size: inherit; line-height: inherit; }
+.chapter p { margin: 0 0 .75em; }
+.chapter :is(h1, h2, h3, h4) { line-height: 1.25; margin: 1.6em 0 .7em; }
+.chapter :is(img, svg, video) { max-width: 100%; height: auto; max-height: 90vh; }
+.chapter pre { white-space: pre-wrap; } .chapter table { max-width: 100%; border-collapse: collapse; }
+.chapter a { color: inherit; }
+/* The book's own style sheet comes between, and may not touch these. */
+.chapter.chapter { font-size: 1em !important; margin-left: 0 !important; margin-right: 0 !important; padding: 0 !important; width: auto !important; max-width: none !important; height: auto !important; position: static !important; columns: auto !important; background: none !important; }
+#message { font: 19px/1.6 sans-serif; max-width: 34em; margin: 30vh auto; padding: 0 28px; text-align: center; }
