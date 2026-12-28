@@ -140,9 +140,13 @@
         scrollTo({ top: 0, behavior: 'instant' });
         this.media([...document.styleSheets]);
         for (const el of document.querySelectorAll('body *')) { const p = getComputedStyle(el).position; if (p === 'sticky') this.style(el, 'position', 'relative'), this.style(el, 'top', 'auto'); else if (p === 'fixed') this.style(el, 'position', 'absolute'); }
+        const probe = [...document.querySelectorAll(BLOCKS)].find(e => e.getBoundingClientRect().height > 0), before = probe?.getBoundingClientRect().top;
         const html = document.documentElement, body = document.body, high = Math.ceil(Math.max(html.scrollHeight, body.scrollHeight));
         this.style(body, 'height', high + 'px'); this.style(body, 'min-height', '0'); this.style(body, 'max-height', 'none'); this.style(body, 'overflow', 'hidden');
         this.style(html, 'min-height', '0'); this.style(html, 'height', Math.min(high, longest) + 'px'); this.style(html, 'overflow', 'hidden');
+        // Margins that used to melt together no longer do. Take the difference back, so everything is where it was.
+        const slid = probe ? probe.getBoundingClientRect().top - before : 0;
+        if (slid) this.style(body, 'margin-top', parseFloat(getComputedStyle(body).marginTop) - slid + 'px');
         const cuts = [0];
         while (high - cuts.at(-1) > longest) cuts.push(this.cut(cuts.at(-1) + longest));
         cuts.push(high);

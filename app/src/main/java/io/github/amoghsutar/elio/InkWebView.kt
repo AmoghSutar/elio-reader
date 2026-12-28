@@ -355,6 +355,8 @@ class InkWebView(context: Context, private val wetInk: InProgressStrokesView) : 
                 ignoreTouchUntilUp = event.pointerCount > 1
                 listener?.onPen(false)
                 if (!cancelled) {
+                    now.points += at(index)
+                    if (now.moving) { now.byX = now.points.last().first - now.points[0].first; now.byY = now.points.last().second - now.points[0].second }
                     if (!now.moving) select(inside(now.points))
                     else if (hypot(now.byX, now.byY) * pageScale > slop) listener?.onSelectionMoved(selected, now.byX, now.byY)
                 }

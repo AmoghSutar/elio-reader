@@ -90,6 +90,7 @@ jobs:
         if: always()
         run: |
           mkdir shots && cp results/*.png shots/ 2>/dev/null || exit 0
+          sudo apt-get install -qq -y poppler-utils > /dev/null; for f in results/*.pdf; do pdftoppm -r 96 -f 1 -l 1 -png "$f" "shots/$(basename "$f" .pdf)"; done
           cd shots
           for f in *.png; do convert "$f" -resize '1400x1400>' -quality 82 "${f%.png}.jpg" && rm "$f"; done
           git init -q -b test-screenshots
