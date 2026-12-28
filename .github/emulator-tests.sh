@@ -10,7 +10,17 @@ adb() { timeout "${LIMIT:-30}" "$ADB" "$@"; }
 sleep 20      # let the first start settle
 LIMIT=120 adb install -r app/build/outputs/apk/debug/app-debug.apk
 LIMIT=120 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+# Now and then the emulator's own drawing code (libhwui) falls over while a finished test closes the app.
+# Such a run says nothing, so it is repeated. Any other failure counts.
 run() {
+  for try in 1 2 3; do
+    once "$@" && return 0
+    grep -q 'libhwui.so.*DrawFrameTask' "results/$1-${2:-tablet}.log" || return 1
+    echo "::notice::The emulator crashed while closing $1. Trying again."
+  done
+  return 1
+}
+once() {
   adb shell am force-stop com.google.android.apps.nexuslauncher
   adb logcat -c
   echo "== $1 ${2:-tablet} $(date +%T)"
