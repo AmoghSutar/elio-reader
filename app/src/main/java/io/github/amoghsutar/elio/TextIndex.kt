@@ -25,7 +25,7 @@ class TextIndex(private val folder: File) {
             "html" -> Epub.words(source!!.readText())
             "text" -> source!!.readText()
             "book" -> Epub(source!!).text()
-            else -> docs.pdfFor(url)?.takeIf { Build.VERSION.SDK_INT >= 35 }?.let(::pdf)
+            else -> if (Build.VERSION.SDK_INT >= 35) docs.pdfFor(url)?.let { pdf(it) } else null
         }
     }.getOrNull()
 
