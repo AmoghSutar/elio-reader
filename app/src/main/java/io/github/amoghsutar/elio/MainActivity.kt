@@ -204,8 +204,9 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
         pageSaver.close()
-        web.destroy()
-        home.destroy()
+        editor?.dismiss()
+        // Off the screen first. A page that is destroyed while a frame of it is being drawn takes the app down.
+        for (w in listOf(web, home)) { (w.parent as? ViewGroup)?.removeView(w); w.destroy() }
         disk.shutdown()
         cloud.shutdownNow()
         reading.shutdownNow()

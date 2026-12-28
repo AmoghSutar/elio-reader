@@ -144,7 +144,7 @@ class Exporter(private val context: Context, private val host: FrameLayout, priv
             over = true
             runCatching { out.close() }
             host.removeView(w)
-            w.destroy()
+            main.postDelayed({ w.destroy() }, 500)      // not while a frame may still be drawing it
             done(r)
         }
         w.settings.javaScriptEnabled = true
