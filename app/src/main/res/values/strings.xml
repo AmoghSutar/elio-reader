@@ -81,6 +81,22 @@
     <string name="drive_full">Your Google Drive is full</string>
     <string name="sign_in_again">Google wants you to sign in again</string>
 
+    <string name="lasso">Lasso: circle notes to move, copy, recolour or delete them</string>
+    <string name="copy">Copy</string>
+    <string name="let_go">Let go</string>
+    <plurals name="selected"><item quantity="one">%1$d note</item><item quantity="other">%1$d notes</item></plurals>
+    <string name="contents">Contents and text size</string>
+    <string name="text_size">Text %1$d%%</string>
+    <string name="smaller_text">Smaller text</string>
+    <string name="larger_text">Larger text</string>
+    <string name="book_locked">This book is copy protected (DRM), so only the shop\u2019s own app can open it</string>
+    <string name="export">Make a PDF with your notes</string>
+    <string name="exporting">Making the PDF. Long pages take a little while.</string>
+    <string name="exported">PDF saved</string>
+    <string name="export_save">Save to this device</string>
+    <string name="export_share">Share</string>
+    <string name="export_failed">The PDF could not be made: %1$s</string>
+    <string name="export_locked">This PDF is protected, so ELIO cannot add your notes to a copy of it</string>
     <string name="update_none">You have the newest version</string>
     <string name="update_checking">Looking for a newer version…</string>
     <string name="update_failed">The update did not work: %1$s</string>

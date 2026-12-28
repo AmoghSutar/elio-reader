@@ -30,6 +30,9 @@ run savedPageWorksWithoutTheSite || own=1
 run thicknessButtonsLookDifferent || own=1
 run pdfIsReadWrittenOnAndRemembered || own=1
 run notesTravelBetweenDevices || own=1
+run bookNotesStayOnTheirWords || own=1
+run lassoMovesAndDeletes || own=1
+run exportsWithNotes || own=1
 run toolbarFloatsAndThePenNeverTypes || own=1
 run screens || own=1
 # The same at the size of a large phone.

@@ -30,6 +30,7 @@ class DeviceFiles(private val library: Library, private val ink: InkStore, priva
     private fun page(key: String) = library.pages.find { it.key == key }
     private fun copyOf(key: String) = File(root, "pages/$key")
     private fun coverOf(key: String) = File(root, "covers/$key.jpg")
+    private fun textOf(key: String) = File(root, "text/$key.txt")
     private fun docOf(p: Page) = Docs.hashOf(p.url)?.let { File(root, "docs/$it") }
 
     fun keys(): List<String> = owned { library.pages.map { it.key } + library.removed.keys.map(InkStore::nameFor) }
@@ -86,7 +87,7 @@ class DeviceFiles(private val library: Library, private val ink: InkStore, priva
                 val mine = open ?: ink.load(p.url)
                 val merged = if (mine == null) other else Merge.ink(base?.let(InkDocument::fromJson), mine, other)
                 ink.save(p.url, merged.toJson())
-                p.notes = merged.marks.size
+                p.notes = merged.count
                 saveLibrary()
                 if (open != null && merged.toJson() != open.toJson()) onOpenDocument(merged)
             }
@@ -147,6 +148,7 @@ class DeviceFiles(private val library: Library, private val ink: InkStore, priva
             p == null -> 0
             part == "copy" -> if (copyOf(key).exists()) p.savedAt else 0
             part == "cover" -> if (coverOf(key).exists()) p.coverAt else 0
+            part == "text" -> if (textOf(key).exists()) 1 else 0
             part == "doc" -> if (docOf(p)?.let { File(it, "source").exists() } == true) 1 else 0
             else -> if (docOf(p)?.let { File(it, "view.pdf").exists() } == true) 1 else 0
         }
@@ -166,6 +168,7 @@ class DeviceFiles(private val library: Library, private val ink: InkStore, priva
             temp.takeIf { File(folder, OfflineCopy.INDEX).exists() }
         }
         "cover" -> coverOf(key)
+        "text" -> textOf(key)
         "doc" -> owned { page(key)?.let(::docOf) }?.let { File(it, "source") }
         else -> owned { page(key)?.let(::docOf) }?.let { File(it, "view.pdf") }
     }?.takeIf { it.exists() }
@@ -193,7 +196,7 @@ class DeviceFiles(private val library: Library, private val ink: InkStore, priva
         }
         owned {
             val p = page(key) ?: return@owned
-            val target = when (part) { "cover" -> coverOf(key); "doc" -> File(docOf(p) ?: return@owned, "source"); else -> File(docOf(p) ?: return@owned, "view.pdf") }
+            val target = when (part) { "cover" -> coverOf(key); "text" -> textOf(key); "doc" -> File(docOf(p) ?: return@owned, "source"); else -> File(docOf(p) ?: return@owned, "view.pdf") }
             target.parentFile!!.mkdirs()
             val temp = File(target.path + ".arriving")
             from.copyTo(temp, overwrite = true)
@@ -224,6 +227,7 @@ class DeviceFiles(private val library: Library, private val ink: InkStore, priva
         }
         copyOf(key).deleteRecursively()
         coverOf(key).delete()
+        textOf(key).delete()
         Unit
     }
 

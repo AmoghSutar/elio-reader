@@ -199,7 +199,7 @@ class Library(private val file: File, private val copies: File) {
         }
         groups += starters(emptyList())
         for (doc in ink.all()) if (doc.marks.isNotEmpty()) add(doc.url, now).apply {
-            notes = doc.marks.size
+            notes = doc.count
             status = Status.READING
         }
         for (folder in copies.listFiles().orEmpty()) {

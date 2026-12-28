@@ -40,6 +40,12 @@ async function open() {
   });
   window.__elioGo = dest => go(pdf, dest);
   window.__elioLook = later;
+  // For searching, on Android versions that cannot read a PDF's words themselves.
+  window.__elioReadText = async () => {
+    const all = [];
+    for (const p of pages) all.push((await p.page.getTextContent()).items.map(i => i.str + (i.hasEOL ? ' ' : '')).join(''));
+    window.__elioText = all.join('\f');
+  };
   look();
   window.ElioApp?.layoutChanged();
 }

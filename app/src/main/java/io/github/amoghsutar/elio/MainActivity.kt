@@ -88,6 +88,9 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         private set
     private lateinit var covers: Covers
     private lateinit var docs: Docs
+    private val texts by lazy { TextIndex(File(filesDir, "text")) }
+    /** Reading words out of items and searching them. */
+    private val reading = Executors.newSingleThreadExecutor()
     private val pickFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { importFiles(it, openAfter = false) }
 
     // Google Drive
@@ -169,6 +172,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             saveNext()
         }
         addMissingCovers()
+        readTexts()
         Updater.onStopped = { why -> main.post { updateStopped(why) } }
         tellAboutUpdate()
     }
@@ -204,6 +208,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         home.destroy()
         disk.shutdown()
         cloud.shutdownNow()
+        reading.shutdownNow()
         super.onDestroy()
     }
 
@@ -256,9 +261,10 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         if (isNew) page.apply { kind = d.kind; title = d.title }
         if (covers.fileFor(page.key).exists()) page.coverAt = now
         libraryChanged()
+        readTexts()
         if (openAfter) open(d.url) else toast(getString(if (isNew) R.string.imported else R.string.already_there, page.name))
     }.onFailure {
-        toast(if (it is Docs.UnknownKind) getString(R.string.unknown_kind, it.name) else getString(R.string.import_failed, it.message))
+        toast(if (it is Epub.Protected) getString(R.string.book_locked) else if (it is Docs.UnknownKind) getString(R.string.unknown_kind, it.name) else getString(R.string.import_failed, it.message))
     }
 
     private var importing: String? = null
@@ -306,7 +312,11 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         val page = if (message.isNull("url")) null else library.find(message.getString("url"))
         fun change(work: Page.() -> Unit) { page?.apply { work(); changedAt = now }; libraryChanged() }
         when (message.getString("what")) {
-            "open" -> open(message.getString("url"))
+            "open" -> {
+                lookFor = if (message.isNull("find") || !message.has("find")) null else message
+                open(message.getString("url"))
+            }
+            "find" -> find(message.getString("text"))
             "later" -> saveOffline(library.add(message.getString("url"), now))
             "save" -> page?.let(::saveOffline)
             "favourite" -> change { favourite = !favourite }
@@ -495,7 +505,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
                     val time = DateFormat.getTimeFormat(this).format(java.util.Date())
                     syncText = getString(if (large) R.string.sync_done else R.string.sync_done_metered, time)
                 }.onFailure { syncProblem = it !is java.io.IOException || it is DriveClient.DriveProblem; syncText = explain(it) }
-                if (changed) { sizes.clear(); library.changed(); addMissingCovers() }
+                if (changed) { sizes.clear(); library.changed(); addMissingCovers(); readTexts() }
                 if (result.isSuccess) saveWanted()
                 if (inLibrary) refreshHome()
                 syncSoon(if (syncAgain) 3_000 else 60_000)
@@ -532,7 +542,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     /** Notes from another device arrived for the page that is open. */
     private fun replaceDocument(merged: InkDocument) {
         val url = key ?: return
-        if (merged.layoutWidth != layoutWidth) {      // its lines wrap differently now, so it has to load again
+        if (merged.layoutWidth != inkWidth(url)) {      // its lines wrap differently now, so it has to load again
             library.find(url)?.place?.let { resumeAt = it }
             key = null
             document = null
@@ -561,7 +571,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
 
     /** Pages from before 0.4 have no cover yet. */
     private fun addMissingCovers() {
-        val missing = library.pages.filter { it.coverAt == 0L && (it.savedAt > 0 || docs.pdfFor(it.url) != null) }.map { Triple(it.url, it.key, copyFolder(it.url)) }
+        val missing = library.pages.filter { it.coverAt == 0L && (it.savedAt > 0 || docs.hasPicture(it.url)) }.map { Triple(it.url, it.key, copyFolder(it.url)) }
         if (missing.isEmpty()) return
         thread(isDaemon = true) {
             for ((url, key, folder) in missing) {
@@ -644,6 +654,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
                 } else onDisk { copyFolder(saved.url).deleteRecursively() }
             }.onFailure { toast(getString(R.string.save_page_failed, page.name, it.message)) }
             libraryChanged()
+            readTexts()
             saveNext()
         }
     }
@@ -659,6 +670,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             store.delete(page.url)
             copyFolder(page.url).deleteRecursively()
             covers.fileFor(page.key).delete()
+            texts.fileFor(page.key).delete()
             docs.folderFor(page.url)?.deleteRecursively()
         }
     }
@@ -689,7 +701,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             main.post {
                 result.onSuccess { restored ->
                     library.include(restored.library) { url -> copyFolder(url).exists() }
-                    for (p in library.pages) p.notes = runCatching { store.load(p.url)?.marks?.size }.getOrNull() ?: p.notes
+                    for (p in library.pages) p.notes = runCatching { store.load(p.url)?.count }.getOrNull() ?: p.notes
                     libraryChanged()
                     toast(if (restored.notCombined == 0) getString(R.string.restored) else getString(R.string.restored_partly, restored.notCombined))
                 }.onFailure {
@@ -746,8 +758,10 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
             }
             override fun onPageFinished(view: WebView, url: String) {
                 named(url, view.title)
-                resumeAt?.let { view.evaluateJavascript("window.__elio?.resume($it)", null) }
+                val wanted = lookFor
+                if (wanted != null) showFound(wanted) else resumeAt?.let { view.evaluateJavascript("window.__elio?.resume($it)", null) }
                 resumeAt = null
+                main.postDelayed({ rememberText(url) }, 4000)
                 main.postDelayed({ coverFromReader(url) }, 2500)
             }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
@@ -789,12 +803,15 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     private fun viewWidth() = (web.width / resources.displayMetrics.density).roundToInt()
 
     /** A page keeps the width it was first opened with, even after the screen is turned. */
-    private fun widthFor(url: String): Int = if (docs.pdfFor(url) != null) Docs.PDF_WIDTH else runCatching { store.load(InkStore.pageKey(url)) }.getOrNull()?.layoutWidth
+    private fun widthFor(url: String): Int = if (docs.pdfFor(url) != null) Docs.PDF_WIDTH else if (docs.isBook(url)) viewWidth() else runCatching { store.load(InkStore.pageKey(url)) }.getOrNull()?.layoutWidth
         ?: library.find(url)?.width?.takeIf { it > 0 } ?: viewWidth()
 
     private fun script(width: Int) = assets.open("elio.js").bufferedReader().use { it.readText() }
         .replace("__WIDTH__", width.toString())
-        .replace("__SCALE__", String.format(Locale.ROOT, "%.4f", viewWidth().toFloat() / width))
+        .replace("__SCALE__", String.format(Locale.ROOT, "%.4f", viewWidth().toFloat() / width)) + "\nwindow.__elioBookSize = ${settings.getInt(BOOK_SIZE, 20)};"
+
+    /** In a book, notes hold on to words. So its text may be as wide as each screen likes, and all devices write down the same number. */
+    private fun inkWidth(url: String) = if (docs.isBook(url)) BOOK_WIDTH else layoutWidth
 
     fun open(url: String) {
         rememberPlace()
@@ -802,6 +819,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         if (InkStore.pageKey(target) == key) {      // still open behind the library
             library.find(target)?.opened = System.currentTimeMillis()
             showReader()
+            lookFor?.let(::showFound)
             libraryChanged()
             return
         }
@@ -822,6 +840,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     private fun showInkFor(url: String) {
         if (!url.startsWith("http")) return
         findViewById<View>(R.id.keep).visibility = if (Docs.isDoc(url)) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.contents).visibility = if (docs.isBook(url)) View.VISIBLE else View.GONE
         pageTops = null
         val newKey = InkStore.pageKey(url)
         if (newKey == key) return
@@ -838,7 +857,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         }
         libraryChanged()
         document = try {
-            store.load(newKey) ?: InkDocument(newKey, layoutWidth)
+            store.load(newKey) ?: InkDocument(newKey, inkWidth(newKey))
         } catch (e: Exception) {
             toast(getString(R.string.ink_unreadable))
             null
@@ -871,7 +890,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         val page = library.add(url, now).apply {
             opened = now
             if (status == Status.TO_READ) status = Status.READING
-            notes = document?.marks?.size ?: 0
+            notes = document?.count ?: 0
         }
         named(url, web.title)
         saveOffline(page)
@@ -891,15 +910,46 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     override fun onPen(down: Boolean) = palette.penIsDown(down)
     override fun onFingerMoved(up: Boolean) = showBar(!up)
 
-    override fun onStrokeDrawn(stroke: InkStroke) = apply(emptyList(), listOf(stroke))
+    override fun onStrokeDrawn(stroke: InkStroke) {
+        val doc = document
+        if (!stroke.highlighter || doc == null || !docs.isBook(doc.url)) return apply(emptyList(), listOf(stroke))
+        // In a book a highlight belongs to its words, one by one, so it stays on them at any text size.
+        val step = maxOf(1, stroke.points.size / 60)
+        val line = JSONArray().also { a -> (stroke.points.filterIndexed { i, _ -> i % step == 0 } + stroke.points.last()).forEach { a.put(JSONArray().put(it.x.toDouble()).put(it.y.toDouble())) } }
+        web.evaluateJavascript("window.__elio?.words ? __elio.words($line) : null") { r ->
+            if (document !== doc) return@evaluateJavascript
+            val words = runCatching { JSONArray(r) }.getOrNull()
+            val marks = List(words?.length() ?: 0) { i ->
+                val w = words!!.getJSONObject(i)
+                fun n(name: String) = w.getDouble(name).toFloat()
+                val high = n("h") * .94f
+                val end = high * .24f       // the round tip reaches past its middle
+                val y = n("y") + n("h") / 2
+                val from = n("x") + end
+                InkStroke(stroke.color, high, listOf(InkPoint(from, y, .5f, 0), InkPoint(maxOf(from + 1, n("x") + n("w") - end), y, .5f, 60)), Anchor(w.getString("text"), 0, n("x"), n("y")), highlighter = true)
+            }
+            apply(emptyList(), marks.ifEmpty { listOf(stroke) })
+        }
+    }
+
+    override fun onSelected(marks: Set<Mark>) {
+        findViewById<View>(R.id.selection).visibility = if (marks.isEmpty()) View.GONE else View.VISIBLE
+        findViewById<TextView>(R.id.selected).text = resources.getQuantityString(R.plurals.selected, InkDocument("", 0, marks.toMutableList()).count, InkDocument("", 0, marks.toMutableList()).count)
+    }
+
+    override fun onSelectionMoved(marks: Set<Mark>, byX: Float, byY: Float) = replaceSelection(marks, marks.map { it.moved(byX, byY) })
+
+    private fun replaceSelection(old: Set<Mark>, new: List<Mark>) {
+        apply(old.toList(), new)
+        web.select(new.toSet())
+    }
 
     override fun onTap(note: Note?, pageX: Float, pageY: Float) {
         if (note != null) return edit(note, note.comment, note.x, note.y)
         edit(null, web.tool == Tool.COMMENT, pageX, pageY)
     }
 
-    override fun onNoteMoved(note: Note, byX: Float, byY: Float) = apply(listOf(note),
-        listOf(Note(note.comment, note.x + note.dx + byX, note.y + note.dy + byY, note.color, note.text)))
+    override fun onNoteMoved(note: Note, byX: Float, byY: Float) = apply(listOf(note), listOf(note.moved(byX, byY)))
 
     /** Opens the box for a new note, or for [old]. */
     private fun edit(old: Note?, comment: Boolean, x: Float, y: Float) {
@@ -929,6 +979,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
                     else listOf(Note(comment, x, y, old?.color ?: web.penColor, text, old?.anchor).also {
                         it.dx = old?.dx ?: 0f
                         it.dy = old?.dy ?: 0f
+                        it.k = old?.k ?: 1f
                     })
                 apply(removed, added)
             }
@@ -971,7 +1022,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
 
     private fun refresh() {
         web.marks = document?.marks?.toList().orEmpty()
-        val notes = document?.notes.orEmpty().sortedBy { it.y + it.dy }
+        val notes = document?.notes.orEmpty().sortedBy { it.nowY(it.y) }
         findViewById<View>(R.id.empty).visibility = if (notes.isEmpty()) View.VISIBLE else View.GONE
         findViewById<ListView>(R.id.list).apply {
             adapter = object : ArrayAdapter<Note>(this@MainActivity, android.R.layout.simple_list_item_2, android.R.id.text1, notes) {
@@ -1007,7 +1058,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
 
     private fun show(note: Note) {
         if (note.hidden) return toast(getString(R.string.inside_closed))
-        web.evaluateJavascript(String.format(Locale.ROOT, "scrollTo(0, %f - innerHeight / 3)", note.y + note.dy), null)
+        web.evaluateJavascript(String.format(Locale.ROOT, "scrollTo(0, %f - innerHeight / 3)", note.nowY(note.y)), null)
     }
 
     /** Asks the page where the anchored paragraphs are now, and moves the ink with them. */
@@ -1028,6 +1079,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
                     is JSONArray -> {
                         mark.dx = place.getDouble(0).toFloat() - anchor.x
                         mark.dy = place.getDouble(1).toFloat() - anchor.y
+                        mark.k = place.optDouble(2, 1.0).toFloat()
                         mark.hidden = false
                     }
                     "hidden" -> mark.hidden = true      // inside a closed section
@@ -1041,7 +1093,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     private fun save() {
         val doc = document ?: return
         val json = doc.toJson()
-        library.find(doc.url)?.let { it.notes = doc.marks.size; it.notedAt = System.currentTimeMillis(); libraryChanged() }
+        library.find(doc.url)?.let { it.notes = doc.count; it.notedAt = System.currentTimeMillis(); libraryChanged() }
         onDisk {
             try {
                 store.save(doc.url, json)
@@ -1055,7 +1107,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
 
     private fun setUpTools() {
         val tools = mapOf(R.id.pen to Tool.PEN, R.id.highlighter to Tool.HIGHLIGHTER, R.id.text to Tool.TEXT,
-            R.id.comment to Tool.COMMENT, R.id.eraser to Tool.ERASER, R.id.hand to Tool.HAND)
+            R.id.comment to Tool.COMMENT, R.id.eraser to Tool.ERASER, R.id.lasso to Tool.LASSO, R.id.hand to Tool.HAND)
         val swatches = listOf(R.id.colour1, R.id.colour2, R.id.colour3)
         val sizes = listOf(R.id.size1, R.id.size2, R.id.size3)
         web.penColor = settings.getInt("pen_colour", PEN_COLOURS[1])
@@ -1067,7 +1119,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
 
         fun show() {
             val marker = web.tool == Tool.HIGHLIGHTER
-            val coloured = marker || web.tool == Tool.PEN || web.tool == Tool.TEXT
+            val coloured = marker || web.tool == Tool.PEN || web.tool == Tool.TEXT || web.tool == Tool.LASSO
             val sized = marker || web.tool == Tool.PEN
             tools.forEach { (id, tool) -> findViewById<View>(id).isSelected = web.tool == tool }
             val chosen = findViewById<ImageButton>(tools.entries.first { it.value == web.tool }.key).drawable.constantState!!.newDrawable(resources).mutate()
@@ -1081,7 +1133,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
                     setColorFilter(c)
                     isEnabled = coloured
                     alpha = if (coloured) 1f else 0.3f
-                    isSelected = coloured && c == (if (marker) web.highlighterColor else web.penColor)
+                    isSelected = coloured && web.tool != Tool.LASSO && c == (if (marker) web.highlighterColor else web.penColor)
                 }
             }
             sizes.forEachIndexed { i, id ->
@@ -1094,6 +1146,12 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         }
         tools.forEach { (id, tool) -> findViewById<View>(id).setOnClickListener { web.tool = tool; show() } }
         swatches.forEachIndexed { i, id -> findViewById<View>(id).setOnClickListener {
+            if (web.tool == Tool.LASSO) {       // gives the selection another colour. Highlights take the marker's own colours
+                val old = web.selected.filter { it !is Note || !it.comment }.toSet()
+                fun colour(m: Mark) = if (m is InkStroke && m.highlighter) HIGHLIGHTER_COLOURS[i] else PEN_COLOURS[i]
+                if (old.isNotEmpty()) replaceSelection(old, old.map { m -> m.moved(0f, 0f, colour(m)) })
+                return@setOnClickListener
+            }
             if (web.tool == Tool.HIGHLIGHTER) web.highlighterColor = HIGHLIGHTER_COLOURS[i] else web.penColor = PEN_COLOURS[i]
             remember()
             show()
@@ -1105,6 +1163,15 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         } }
         show()
 
+        findViewById<View>(R.id.delete_selection).setOnClickListener { apply(web.selected.toList(), emptyList()); web.select(emptySet()) }
+        findViewById<View>(R.id.copy_selection).setOnClickListener {
+            val copies = web.selected.map { it.moved(24f, 24f) }
+            apply(emptyList(), copies)
+            web.select(copies.toSet())
+        }
+        findViewById<View>(R.id.end_selection).setOnClickListener { web.select(emptySet()) }
+        findViewById<View>(R.id.contents).setOnClickListener { showContents() }
+        findViewById<View>(R.id.export).setOnClickListener { export() }
         findViewById<View>(R.id.undo).setOnClickListener { step(back = true) }
         findViewById<View>(R.id.redo).setOnClickListener { step(back = false) }
         findViewById<View>(R.id.notes).setOnClickListener { showNotes(!it.isSelected) }
@@ -1134,6 +1201,126 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         }
     }
 
+    // ---- books ----
+
+    /** The chapters, and larger or smaller text. */
+    private fun showContents() {
+        web.evaluateJavascript("window.__elioBook ? [__elioBook.size, __elioBook.contents] : null") { r ->
+            val a = runCatching { JSONArray(r) }.getOrNull() ?: return@evaluateJavascript
+            val chapters = a.getJSONArray(1).let { c -> List(c.length()) { c.getJSONObject(it) } }
+            val dp = resources.displayMetrics.density
+            val label = TextView(this).apply { textSize = 17f; gravity = Gravity.CENTER; setTextColor(getColor(R.color.ink)); text = getString(R.string.text_size, a.getInt(0) * 5) }
+            fun step(by: Int, sign: String, name: Int) = android.widget.Button(this).apply {
+                text = sign; textSize = 20f; contentDescription = getString(name)
+                setOnClickListener { setTextSize(by) { label.text = getString(R.string.text_size, it * 5) } }
+            }
+            val sizes = android.widget.LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding((16 * dp).roundToInt(), (12 * dp).roundToInt(), (16 * dp).roundToInt(), 0)
+                addView(step(-2, "A−", R.string.smaller_text))
+                addView(label, android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(step(2, "A+", R.string.larger_text))
+            }
+            editor = AlertDialog.Builder(this).setCustomTitle(sizes)
+                .setItems(chapters.map { "\u2003".repeat(it.optInt("depth").coerceAtMost(4)) + it.getString("title") }.toTypedArray()) { _, i ->
+                    web.evaluateJavascript("__elioBook.go(${JSONObject.quote(chapters[i].getString("id"))})", null)
+                }.setPositiveButton(R.string.close, null).show()
+        }
+    }
+
+    fun setTextSize(by: Int, then: (Int) -> Unit = {}) = web.evaluateJavascript("__elioBook.setSize(__elioBook.size + $by)") { r ->
+        val size = r.toDoubleOrNull()?.toInt() ?: return@evaluateJavascript
+        settings.edit().putInt(BOOK_SIZE, size).apply()
+        then(size)
+        locateInk()
+    }
+
+    // ---- searching inside ----
+
+    /** A search result that was tapped: where to go once the page is there. */
+    private var lookFor: JSONObject? = null
+
+    private fun showFound(what: JSONObject) {
+        lookFor = null
+        val page = what.optInt("page")
+        val at = key ?: return
+        if (docs.pdfFor(at) != null && page > 0) web.evaluateJavascript(
+            "(function go(n) { if (window.__elioTops) scrollTo(0, __elioTops[$page - 1]); else if (n) setTimeout(go, 300, n - 1); })(60)", null)
+        else web.evaluateJavascript("window.__elio?.show(${JSONObject.quote(what.getString("find"))}, ${JSONObject.quote(what.optString("word"))})", null)
+    }
+
+    /** Notes come first: what the reader wrote matters more than what the page says. */
+    private fun find(text: String) {
+        val pages = library.pages.associate { it.key to it.url }
+        reading.execute {
+            val hits = texts.find(text, pages.keys.toList()) { key -> runCatching { store.load(pages.getValue(key))?.notes?.joinToString("\n") { it.text } }.getOrNull().orEmpty() }
+            val list = JSONArray()
+            for (h in hits) list.put(JSONObject().put("url", pages[h.key]).put("before", h.before).put("match", h.match).put("after", h.after).put("exact", h.exact).put("count", h.count).put("page", h.page))
+            main.post { if (!isDestroyed) home.found(text, list) }
+        }
+    }
+
+    /** Collects the words of items that have none yet. */
+    private fun readTexts() {
+        val missing = library.pages.filter { it.kind != "web" || it.savedAt > 0 }.map { Triple(it.key, it.url, it.kind) }
+        if (!reading.isShutdown) reading.execute {
+            for ((key, url, kind) in missing) if (!texts.fileFor(key).exists()) texts.extract(url, kind, copyFolder(url), docs)?.takeIf { it.isNotBlank() }?.let { texts.put(key, it) }
+        }
+    }
+
+    /** Many pages write their text with scripts, so what is on the screen can be more than what is in the file. */
+    private fun rememberText(url: String) {
+        val page = library.find(url)?.takeIf { it.url == key } ?: return
+        fun keep(r: String) {
+            val text = runCatching { JSONTokener(r).nextValue() as? String }.getOrNull() ?: return
+            if (!reading.isShutdown) reading.execute { if (text.length > texts.fileFor(page.key).length() * 1.2) texts.put(page.key, text) }
+        }
+        if (page.kind == "web" || page.kind == "html") web.evaluateJavascript("document.body?.innerText", ::keep)
+        else if (Build.VERSION.SDK_INT < 35 && docs.pdfFor(url) != null && !texts.fileFor(page.key).exists()) web.evaluateJavascript("window.__elioReadText?.()") {
+            fun wait(n: Int) { if (key == page.url && n > 0) web.evaluateJavascript("window.__elioText ?? null") { r -> if (r == "null") main.postDelayed({ wait(n - 1) }, 1000) else keep(r) } }
+            wait(60)
+        }
+    }
+
+    // ---- a PDF with the notes on it ----
+
+    private var exporting = false
+    private var exported: File? = null
+    private val saveExport = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { to ->
+        val file = exported
+        if (to != null && file != null) thread {
+            val result = runCatching { contentResolver.openOutputStream(to, "wt")!!.use { out -> file.inputStream().use { it.copyTo(out) } } }
+            main.post { if (!isDestroyed) toast(result.fold({ getString(R.string.exported) }, { getString(R.string.export_failed, it.message) })) }
+        }
+    }
+
+    private fun export() = exportTo { result ->
+        result.onSuccess { file ->
+            val name = file.name
+            editor = AlertDialog.Builder(this).setTitle(name).setItems(arrayOf(getString(R.string.export_save), getString(R.string.export_share))) { _, i ->
+                if (i == 0) saveExport.launch(name) else {
+                    val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file)
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+                }
+            }.setNegativeButton(R.string.cancel, null).show()
+        }.onFailure { toast(if (it is Exporter.Protected) getString(R.string.export_locked) else getString(R.string.export_failed, it.message)) }
+    }
+
+    fun exportTo(done: (Result<File>) -> Unit) {
+        val url = key ?: return
+        if (exporting) return
+        exporting = true
+        web.select(emptySet())
+        val wait = AlertDialog.Builder(this).setMessage(R.string.exporting).setCancelable(false).show()
+        val name = findViewById<TextView>(R.id.title).text.toString().replace(Regex("[^\\p{L}\\p{N} ._-]"), " ").replace(Regex("\\s+"), " ").trim().take(80).ifEmpty { "ELIO" }
+        Exporter(pageContext, findViewById(R.id.workshop), File(cacheDir, "export")).run(web, docs.pdfFor(url), name) { result ->
+            exporting = false
+            if (isDestroyed) return@run
+            wait.dismiss()
+            done(result.mapCatching { from -> File(from.parentFile, "$name.pdf").also { check(from.renameTo(it)) { "storage" } } }.onSuccess { exported = it })
+        }
+    }
+
     // ---- the bar with the title ----
 
     private val barHeight get() = ToolPalette.BAR_DP * resources.displayMetrics.density
@@ -1153,6 +1340,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
                 bar.translationY = at
                 findViewById<View>(R.id.page).translationY = barHeight + at
                 palette.topInset = barHeight + at
+                findViewById<View>(R.id.selection).translationY = barHeight + at
             }
             start()
         }
@@ -1219,6 +1407,8 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         private const val PALETTE_FOLDED = "palette_folded"
         /** The emulator tests sync with a stand-in for Google Drive. */
         @Volatile var remoteForTests: Remote? = null
+        private const val BOOK_SIZE = "book_size"
+        private const val BOOK_WIDTH = 1000
         private const val NIGHT_PAGES = "night_pages"
         val PEN_COLOURS = intArrayOf(0xFF1A1A1A.toInt(), 0xFF1F4FD8.toInt(), 0xFFD0281E.toInt())
         val HIGHLIGHTER_COLOURS = intArrayOf(0xFFFFE95C.toInt(), 0xFFB4F0A0.toInt(), 0xFFFFBCD6.toInt())

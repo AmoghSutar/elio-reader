@@ -194,7 +194,7 @@
     addEventListener('load', e => { if (e.target instanceof HTMLImageElement) e.target.style.removeProperty('opacity'); }, true);
     addEventListener('DOMContentLoaded', () => {
       layer.begin();
-      if (m.place) __elio.resume(m.place);
+      if (m.look) __elio.show(m.look.find, m.look.word); else if (m.place) __elio.resume(m.place);
       // A page whose scripts insist on the internet can end up blank. Then it is shown as it arrived.
       if (m.scripts && before > 400) for (const t of [2500, 7000]) later(() => {
         const text = document.body ? document.body.innerText.replace(/\s+/g, ' ').trim().length : 0;

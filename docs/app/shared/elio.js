@@ -102,6 +102,72 @@
       };
       go();
     },
+    text: () => document.body.innerText,
+    // Goes to a piece of text and marks it for a moment. The page may still be loading, so it tries for a while.
+    show(exact, short, tries = 0) {
+      const spots = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let all = '', space = true;
+      while (walk.nextNode()) {
+        const n = walk.currentNode; if (/^(SCRIPT|STYLE|NOSCRIPT)$/.test(n.parentNode.nodeName)) continue;
+        for (let i = 0; i < n.data.length; i++) {
+          const blank = /\s/.test(n.data[i]); if (blank && space) continue;
+          all += blank ? ' ' : n.data[i]; space = blank; spots.push([n, i]);
+        }
+      }
+      const low = all.toLowerCase(), look = exact.toLowerCase();
+      let at = low.length === all.length ? low.indexOf(look) : -1;
+      if (at < 0 && tries > 8) at = low.indexOf(short.toLowerCase());
+      if (at < 0) { if (tries < 20) setTimeout(() => this.show(exact, short, tries + 1), 300); return; }
+      const a = spots[at], b = spots[Math.min(spots.length, at + short.length) - 1], r = document.createRange();
+      r.setStart(a[0], a[1]); r.setEnd(b[0], b[1] + 1);
+      for (let d = a[0].parentElement; d; d = d.parentElement) if (d.localName === 'details') d.open = true;
+      const go = () => { const box = r.getBoundingClientRect(); scrollTo({ top: box.top + scrollY - innerHeight / 3, behavior: 'instant' }); };
+      go(); setTimeout(go, 700);
+      if (window.Highlight && CSS.highlights) {
+        const s = document.createElement('style'); s.textContent = '::highlight(elio-found){background-color:#D9FF43;color:#121214}'; document.head.append(s);
+        CSS.highlights.set('elio-found', new Highlight(r)); setTimeout(() => { CSS.highlights.delete('elio-found'); s.remove(); }, 6000);
+      }
+    },
+    // For the PDF: shows the page as it looks on screen, one piece at a time, and puts everything back afterwards.
+    paper: {
+      undo: [],
+      style(el, name, value) { const old = [el.style.getPropertyValue(name), el.style.getPropertyPriority(name)]; this.undo.push(() => el.style.setProperty(name, ...old)); el.style.setProperty(name, value, 'important'); },
+      media(list) {
+        const swap = m => { const t = m.mediaText, to = /\bnot\s+print\b/.test(t) ? 'all' : /\bprint\b/.test(t) && !/\bscreen\b/.test(t) ? 'not all' : t.replace(/\b(only\s+)?screen\b/g, 'all').replace(/\bprint\b/g, 'all'); if (to !== t) { this.undo.push(() => { m.mediaText = t; }); m.mediaText = to; } };
+        for (const r of list) { if (r.media?.mediaText) swap(r.media); let inner = null; try { inner = r.cssRules || r.styleSheet?.cssRules; } catch (e) { /* from another site */ } if (inner?.length && !(r instanceof CSSStyleRule)) this.media(inner); }
+      },
+      start(longest) {
+        scrollTo({ top: 0, behavior: 'instant' });
+        this.media([...document.styleSheets]);
+        for (const el of document.querySelectorAll('body *')) { const p = getComputedStyle(el).position; if (p === 'sticky') this.style(el, 'position', 'relative'), this.style(el, 'top', 'auto'); else if (p === 'fixed') this.style(el, 'position', 'absolute'); }
+        const html = document.documentElement, body = document.body, high = Math.ceil(Math.max(html.scrollHeight, body.scrollHeight));
+        this.style(body, 'height', high + 'px'); this.style(body, 'min-height', '0'); this.style(body, 'max-height', 'none'); this.style(body, 'overflow', 'hidden');
+        this.style(html, 'min-height', '0'); this.style(html, 'height', Math.min(high, longest) + 'px'); this.style(html, 'overflow', 'hidden');
+        const cuts = [0];
+        while (high - cuts.at(-1) > longest) cuts.push(this.cut(cuts.at(-1) + longest));
+        cuts.push(high);
+        window.ElioApp?.layoutChanged();
+        return { width: html.clientWidth, cuts };
+      },
+      /** A height just above [y] where no line of text and no picture is cut. */
+      cut(y) {
+        for (let tries = 0; tries < 12; tries++) {
+          let up = y;
+          for (const el of document.querySelectorAll(BLOCKS + ',img,svg,canvas,tr')) {
+            const r = el.getBoundingClientRect(), top = r.top + scrollY, bottom = r.bottom + scrollY;
+            if (top >= y || bottom <= y || !r.width) continue;
+            if (/^(img|svg|canvas|tr)$/i.test(el.nodeName)) { if (r.height < 3000) up = Math.min(up, top); continue; }
+            const range = document.createRange(); range.selectNodeContents(el);
+            for (const l of range.getClientRects()) if (l.height < 400 && l.top + scrollY < y && l.bottom + scrollY > y) up = Math.min(up, l.top + scrollY);
+          }
+          if (up === y) break;
+          y = Math.floor(up) - 1;
+        }
+        return y;
+      },
+      slice(y, height) { this.style(document.documentElement, 'height', height + 'px'); this.style(document.body, 'transform', y ? `translateY(${-y}px)` : 'none'); },
+      end() { while (this.undo.length) this.undo.pop()(); window.ElioApp?.layoutChanged(); }
+    },
     // Used while saving: visits the whole page once, so images that load on demand get loaded.
     async tour() {
       for (let i = 0; i < 400; i++) {

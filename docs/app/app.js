@@ -1,6 +1,7 @@
 // ELIO on a computer: the library from Google Drive, to read and to add to. The phone and tablet do all the writing.
 import * as drive from './drive.js';
 import { unzip } from './shared/book/unzip.js';
+import { search } from './search.js';
 import { ACCEPT, OFFICE, describeFile, describeLink, pageKey } from './add.js';
 
 const $ = id => document.getElementById(id), home = window.home, PDF_WIDTH = 900;
@@ -73,6 +74,14 @@ async function cover(file) {
   return covers.get(file.md5);
 }
 
+/** A highlight in a book is stored word by word, but words in a row are one highlight. */
+function countNotes(ink) {
+  const words = new Set(), of = s => s.highlighter && /^w:(\d+)@/.exec(s.anchor?.text || '')?.[1];
+  let n = (ink.notes || []).length;
+  for (const s of ink.strokes) { const w = of(s); if (w) words.add(+w); else n++; }
+  for (const w of words) if (!words.has(w - 1)) n++;
+  return n;
+}
 const partFor = kind => kind === 'web' ? 'copy' : ['doc', 'sheet', 'slides'].includes(kind) ? 'view' : 'doc';
 async function item(key, m, json) {
   const soft = e => { if (e instanceof drive.NeedsSignIn) throw e; return null; };
@@ -83,13 +92,15 @@ async function item(key, m, json) {
     site: kind === 'web' ? m.url.split('://').pop().split('/')[0].replace(/^www\./, '') : '',
     favourite: !!m.favourite, status: ['TO_READ', 'READING', 'FINISHED'].includes(m.status) ? m.status : 'TO_READ', groups: m.groups || [],
     percent: Math.round((m.progress || 0) * 100), opened: m.opened || 0, added: m.added || 0,
-    notes: ink ? ink.strokes.length + (ink.notes || []).length : 0, offline: files.has(key + '/' + partFor(kind)), cover: picture,
+    typed: (ink?.notes || []).map(n => n.text).join('\n'),
+    notes: ink ? countNotes(ink) : 0, offline: files.has(key + '/' + partFor(kind)), cover: picture,
     aliases: m.aliases || [], waiting: m.wanted && !files.has(key + '/copy') ? 'waiting for your phone or tablet' : null, size: m.doc?.size ? size(m.doc.size) : null, place: m.place || null, width: m.width || 0, inkWidth: ink?.layoutWidth || 0
   };
 }
 
 // ---- reader ----
 
+let lookFor = null;    // a search result that was chosen: where to go once the page is there
 let open = null;       // { item, frame, port, width, scripts }
 
 function route() {
@@ -143,7 +154,8 @@ async function start(it, scripts = true) {
     const [blob, ink] = await Promise.all([drive.read(main), files.has(it.key + '/ink') ? drive.read(files.get(it.key + '/ink')).then(b => b.text()).then(JSON.parse) : null]);
     if (open !== me) return;
     const place = (() => { try { return JSON.parse(it.place); } catch (e) { return null; } })();
-    const message = { ink, place, url: it.url, scripts, hidden: $('ink').getAttribute('aria-pressed') === 'false' };
+    const wanted = lookFor; lookFor = null;
+    const message = { ink, look: wanted, place: wanted ? null : place, url: it.url, scripts, hidden: $('ink').getAttribute('aria-pressed') === 'false' };
     const pdf = partFor(it.kind) === 'view' || it.kind === 'pdf', book = it.kind === 'book';
     if (book) Object.assign(message, { book: await blob.arrayBuffer(), textSize: textSize() });
     else if (pdf) message.pdf = await blob.arrayBuffer();
@@ -355,8 +367,15 @@ addEventListener('beforeunload', e => { if (adding) e.preventDefault(); });
 const does = {
   import: ({ groups }) => { const pick = document.createElement('input'); Object.assign(pick, { type: 'file', multiple: true, accept: ACCEPT }); pick.onchange = () => addFiles([...pick.files], groups); pick.click(); },
   add: ({ url, title, groups }) => addLink(url, title, groups),
+  find: async ({ text }) => {
+    const soft = e => { if (e instanceof drive.NeedsSignIn) throw e; return ''; };
+    try {
+      const texts = await each(items, async i => ({ url: i.url, notes: i.typed, text: files.has(i.key + '/text') ? await drive.read(files.get(i.key + '/text')).then(b => b.text()).catch(soft) : '' }));
+      home.found(text, search(text, texts));
+    } catch (e) { renew(); }
+  },
   notNow: () => { if (small) closeWindow(); },
-  open: ({ url }) => { const it = items.find(i => i.url === url); if (it) { cameFromHome = true; location.hash = 'read/' + it.key; } },
+  open: ({ url, find, word, page }) => { const it = items.find(i => i.url === url); lookFor = find ? { find, word, page } : null; if (it) { cameFromHome = true; location.hash = 'read/' + it.key; } },
   theme: ({ theme }) => { keep('elioTheme', theme); show(); },
   signIn: () => drive.goSignIn(false),
   signOut: async () => { await drive.forget(); location.replace(location.pathname); },

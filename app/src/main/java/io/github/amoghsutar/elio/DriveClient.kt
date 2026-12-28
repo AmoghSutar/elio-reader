@@ -94,7 +94,7 @@ class DriveClient(private val token: (renew: Boolean) -> String, private val api
     private fun properties(key: String, part: String, version: Long) =
         JSONObject().put("elio", "1").put("key", key).put("part", part).put("version", version.toString())
 
-    private fun nameOf(key: String, part: String) = "$key.$part." + when (part) { "copy" -> "zip"; "cover" -> "jpg"; "view" -> "pdf"; "doc" -> "file"; else -> "json" }
+    private fun nameOf(key: String, part: String) = "$key.$part." + when (part) { "copy" -> "zip"; "cover" -> "jpg"; "view" -> "pdf"; "doc" -> "file"; "text" -> "txt"; else -> "json" }
 
     private fun upload(method: String, url: String, about: JSONObject, body: File, type: String?): JSONObject {
         val mime = type ?: "application/octet-stream"
@@ -162,7 +162,7 @@ class DriveClient(private val token: (renew: Boolean) -> String, private val api
         private const val WAIT = 700L
         private const val FOLDER = "application/vnd.google-apps.folder"
         private const val FIELDS = "id,appProperties,md5Checksum,createdTime"
-        private val TYPES = mapOf("groups" to "application/json", "meta" to "application/json", "ink" to "application/json", "copy" to "application/zip", "cover" to "image/jpeg", "view" to "application/pdf")
+        private val TYPES = mapOf("groups" to "application/json", "meta" to "application/json", "ink" to "application/json", "copy" to "application/zip", "cover" to "image/jpeg", "view" to "application/pdf", "text" to "text/plain")
         private val OFFICE_TYPES = mapOf(
             "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "doc" to "application/msword",
             "odt" to "application/vnd.oasis.opendocument.text", "rtf" to "application/rtf",

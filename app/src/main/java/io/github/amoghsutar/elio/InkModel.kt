@@ -21,7 +21,23 @@ sealed class Mark {
     /** How far the anchor has moved since then. Worked out on screen, never saved. */
     var dx = 0f
     var dy = 0f
+    /** In a book: how much larger the text is now than when this was written. The ink grows with it, around its word. */
+    var k = 1f
     var hidden = false
+
+    /** Where a point of this mark is on the page now. */
+    fun nowX(px: Float) = (anchor?.x ?: 0f).let { it + (px - it) * k + dx }
+    fun nowY(py: Float) = (anchor?.y ?: 0f).let { it + (py - it) * k + dy }
+    /** True for a highlight that belongs to one word of a book. */
+    val onWord get() = this is InkStroke && highlighter && anchor?.text?.startsWith(WORD) == true
+
+    /** The same mark, moved, as a new one that finds its paragraph again. */
+    fun moved(byX: Float, byY: Float, colour: Int = color): Mark = when (this) {
+        is InkStroke -> InkStroke(colour, size * k, points.map { it.copy(x = nowX(it.x) + byX, y = nowY(it.y) + byY) }, highlighter = highlighter)
+        is Note -> Note(comment, nowX(x) + byX, nowY(y) + byY, colour, text)
+    }
+
+    companion object { const val WORD = "w:" }
 }
 
 class InkStroke(
@@ -43,9 +59,11 @@ class InkStroke(
     /** True if a point on the page is within [radius] of the ink, as it is drawn now. */
     fun touches(pageX: Float, pageY: Float, radius: Float): Boolean {
         if (hidden) return false
-        val reach = radius + size / 2
-        val x = pageX - dx
-        val y = pageY - dy
+        val reach = radius / k + size / 2
+        val ax = anchor?.x ?: 0f
+        val ay = anchor?.y ?: 0f
+        val x = ax + (pageX - dx - ax) / k
+        val y = ay + (pageY - dy - ay) / k
         if (x < left - reach || x > right + reach || y < top - reach || y > bottom + reach) return false
         if (points.size == 1) return hypot(points[0].x - x, points[0].y - y) <= reach
         return points.zipWithNext().any { (a, b) -> distance(x, y, a, b) <= reach }
@@ -76,6 +94,11 @@ class Note(
 class InkDocument(val url: String, val layoutWidth: Int, val marks: MutableList<Mark> = mutableListOf()) {
     val strokes get() = marks.filterIsInstance<InkStroke>()
     val notes get() = marks.filterIsInstance<Note>()
+    /** What a reader would count. A highlight in a book is stored word by word, but words in a row are one highlight. */
+    val count: Int get() {
+        val words = marks.filter { it.onWord }.mapNotNull { it.anchor!!.text.substring(2).substringBefore('@').toIntOrNull() }.toSet()
+        return marks.count { !it.onWord } + words.count { it - 1 !in words }
+    }
 
     fun toJson(): String = JSONObject()
         .put("format", FORMAT)

@@ -197,6 +197,13 @@ with sync_playwright() as p:
     with other.expect_popup() as up: other.evaluate(href.replace('javascript:', '', 1))
     assert '#add?url=https%3A%2F%2Fshop.example%2Fx&title=Shop%201' in up.value.url, up.value.url
     up.value.close(); other.close()
+    # Words inside items, from the text the devices put on Drive, and typed notes.
+    add('b1', 'text', '\n'.join(f'Chapter {i}, paragraph {j}. {words}' for i in range(3) for j in range(30)))
+    add('bb', 'text', 'first page\fsecond page with zebra stripes\fthird')
+    web.reload(); web.wait_for_selector('.card'); web.fill('#search', 'chapter 2, paragraph 17'); web.wait_for_selector('.found button:has-text("The Garden")'); web.click('.found button')
+    web.wait_for_timeout(2500); f = web.frames[-1]
+    where = f.evaluate("(() => { const p = [...document.querySelectorAll('p')].find(p => p.textContent.startsWith('Chapter 2, paragraph 17.')); return p.getBoundingClientRect().top / innerHeight; })()"); assert .2 < where < .5, where
+    web.click('#back'); web.fill('#search', 'zebra'); web.wait_for_selector('.found small:has-text("page 2")'); web.screenshot(path='/tmp/found.png'); web.fill('#search', 'from'); web.fill('#search', '')
     web.click('#account'); web.click('text=Sign out'); web.wait_for_selector('#welcome:has-text("Continue with Google")')
     assert web.evaluate('caches.keys().then(k => k.length)') == 0 and not web.evaluate('sessionStorage.elioToken || localStorage.elioEmail')
     browser.close()

@@ -121,6 +121,21 @@ addEventListener('contextmenu', e => { if (e.target.tagName !== 'INPUT' && !stat
 
 const address = text => { const t = text.trim(), m = t.match(/https?:\/\/\S+/); return m ? m[0] : /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(t) ? 'https://' + t : null; };
 
+// What the words are found in, besides titles. The answer comes a moment later.
+let found = { text: '', list: [] }, asking = 0;
+function ask() {
+  clearTimeout(asking);
+  const text = $('search').value.trim();
+  if (text.length < 3 || address(text)) { found = { text: '', list: [] }; return; }
+  asking = setTimeout(() => act('find', { text }), 260);
+}
+function insides(words) {
+  if (!words.length || !found.list.length) return null;
+  return el('section', { className: 'block' }, el('div', { className: 'head' }, el('h2', {}, 'Inside your pages and files')),
+    el('div', { className: 'found' }, ...found.list.map(f => { const i = state.items.find(x => x.url === f.url); return i && el('button', { on: () => act('open', { url: f.url, find: f.exact, word: f.match, page: f.page }) },
+      el('b', {}, i.name), el('span', {}, f.before, el('mark', {}, f.match), f.after), el('small', {}, [f.page && ['pdf', 'doc', 'sheet', 'slides'].includes(i.kind) ? 'page ' + f.page : null, f.count > 1 ? f.count + ' times' : null].filter(Boolean).join(' · '))); }).filter(Boolean)));
+}
+
 function draw(fresh = false) {
   if (!state) return;
   const words = address($('search').value) ? [] : $('search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -129,7 +144,7 @@ function draw(fresh = false) {
   const seen = items.filter(i => TABS[tab][1](i) && (!group || i.groups.includes(group)) &&
     words.every(w => (i.name + ' ' + i.url + ' ' + i.groups.join(' ')).toLowerCase().includes(w)));
   const main = $('main');
-  const now = JSON.stringify([state.items, state.groups, tab, group, words]);
+  const now = JSON.stringify([state.items, state.groups, tab, group, words, words.length ? found : 0]);
   if (now === drawn && !fresh) return;
   drawn = now;
   main.className = fresh ? '' : 'still';
@@ -156,6 +171,7 @@ function draw(fresh = false) {
       el('div', { className: 'tabs' }, ...Object.entries(TABS).map(([k, [name]]) => el('button', { className: k === tab ? 'on' : '', ariaPressed: String(k === tab), on: () => { tab = k; draw(true); } }, name))),
       seen.length ? el('div', { className: 'grid' }, ...seen.map(card))
         : el('div', { className: 'empty' }, el('h2', {}, words.length ? 'No match' : 'Nothing here yet'), el('p', {}, words.length ? 'Try fewer or other words.' : group && !state.viewOnly ? 'Open the menu on any item and choose Groups to add it here.' : 'Items appear here as you sort them.'))));
+    const more = insides(words); if (more) main.append(more);
   }
 }
 
@@ -245,7 +261,7 @@ function addSheet() {
   f.addEventListener('keydown', e => { if (e.key === 'Enter') { const u = address(f.value); u ? offer(u) : toast('That does not look like a web address'); } });
   sheet(() => [el('h2', {}, 'Add to ELIO'), f,
     row('Paste from clipboard', 'link', () => act('paste')),
-    state.can.import && row('Import files', 'file', () => { act('import'); close(); }, state.can.office ? 'PDF, Word, Excel, PowerPoint, HTML and text' : 'PDF, HTML and text')]);
+    state.can.import && row('Import files', 'file', () => { act('import'); close(); }, state.can.office ? 'PDF, ebooks (EPUB), Word, Excel, PowerPoint, HTML and text' : 'PDF, ebooks (EPUB), HTML and text')]);
   sheetOpen = null;
 }
 function offer(url, title = null, fresh = true) {
@@ -337,6 +353,7 @@ const home = window.home = {
     draw(first);
   },
   offer, toast,
+  found(text, list) { if ($('search').value.trim() === text) { found = { text, list }; draw(); } },
   /** The back gesture. True if there was something to close. */
   back() {
     if (!$('sheet').hidden) { close(); return true; }
@@ -349,7 +366,7 @@ const home = window.home = {
 $('theme').addEventListener('click', () => act('theme', { theme: document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' }));
 $('account').addEventListener('click', settings);
 $('add').addEventListener('click', addSheet);
-$('search').addEventListener('input', () => draw());
+$('search').addEventListener('input', () => { ask(); draw(); });
 $('search').addEventListener('keydown', e => { if (e.key === 'Enter') { const u = address(e.target.value); e.target.blur(); if (u && (!state.viewOnly || state.can.add)) offer(u); } });
 if (innerWidth < 520) $('search').placeholder = 'Search';
 act('ready');

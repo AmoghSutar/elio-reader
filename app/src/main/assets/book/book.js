@@ -153,6 +153,8 @@ function under(points) {
   return [...out.values()].map(b => ({ text: `w:${b.word}@${size}`, n: 0, x: b.x, y: b.y, w: b.w, h: b.h }));
 }
 
+// In the app, elio.js has this already. The computer's book frame runs without it.
+if (window.__elio && !window.__elio.show) window.__elio.show = (await import('./show.js')).show;
 const elio = window.__elio, resume = elio?.resume;
 Object.assign(elio || (window.__elio = {}), {
   find(x, y) { const b = total ? near(x, y) : null; return b && { text: `w:${b.word}@${size}`, n: 0, x: b.x, y: b.y }; },
