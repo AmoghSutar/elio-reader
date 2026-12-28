@@ -603,6 +603,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     /** Something the reader did changed the library: store it, show it, and tell Drive soon. */
     fun libraryChanged() {
         keepLibrary()
+        if (syncBusy) syncAgain = true      // what changes during a sync should not wait for the next minute
         syncSoon()
     }
 
