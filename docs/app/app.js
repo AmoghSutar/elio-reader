@@ -1,6 +1,7 @@
-// ELIO on a computer: the library from Google Drive, to read. The phone and tablet do all the writing.
+// ELIO on a computer: the library from Google Drive, to read and to add to. The phone and tablet do all the writing.
 import * as drive from './drive.js';
 import { unzip } from './unzip.js';
+import { ACCEPT, OFFICE, describeFile, describeLink, pageKey } from './add.js';
 
 const $ = id => document.getElementById(id), home = window.home, PDF_WIDTH = 900;
 const keep = (k, v) => { try { v === undefined ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { /* private window */ } };
@@ -12,8 +13,8 @@ const sync = { busy: false, text: null, problem: false };
 function show() {
   if (!loaded && drive.signedIn()) return;
   home.update({
-    viewOnly: true, theme: localStorage.elioTheme || 'dark', night: night.matches, items, groups, profile, version: '', update: {}, saving: null,
-    can: { sync: true, import: false, office: false }, sync, welcome: !drive.signedIn() && !loaded,
+    viewOnly: true, theme: localStorage.elioTheme || 'dark', night: night.matches, items, groups, profile, version: '', update: {}, saving: adding, bookmark: BOOKMARK,
+    can: { sync: true, import: true, office: true, add: true }, sync, welcome: !drive.signedIn() && !loaded,
     account: account && { email: account.email, space: account.limit ? `${size(account.used)} of ${size(account.limit)} used` : '' }
   });
 }
@@ -32,13 +33,16 @@ async function load() {
     [groups, profile] = [await json('library/groups') || [], await json('library/profile')];
     const keys = [...files.keys()].filter(k => k.endsWith('/meta')).map(k => k.slice(0, -5));
     const found = await each(keys, async key => {
-      const m = await json(key + '/meta').catch(e => { if (e instanceof drive.NeedsSignIn) throw e; return null; });
-      return m && !m.removedAt && { key, meta: m };
+      const all = await Promise.all(files.get(key + '/meta').all.map(async f => JSON.parse(await (await drive.read(f)).text())))
+        .catch(e => { if (e instanceof drive.NeedsSignIn) throw e; return []; });
+      const when = m => Math.max(m.changedAt || 0, m.notedAt || 0, m.added || 0), gone = Math.max(0, ...all.map(m => m.removedAt || 0));
+      const m = all.filter(m => !m.removedAt).sort((a, b) => when(b) - when(a))[0];
+      return m && when(m) > gone && { key, meta: m };
     });
     items = (await each(found.filter(Boolean), ({ key, meta }) => item(key, meta, json)));
     loaded = true;
     Object.assign(sync, { busy: false, text: 'Up to date at ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
-    show(); route();
+    show(); route(); fromBookmark();
     drive.tidy(files);
     if (!account) { account = await drive.account(); keep('elioEmail', account.email); show(); }
   } catch (e) {
@@ -80,7 +84,7 @@ async function item(key, m, json) {
     favourite: !!m.favourite, status: ['TO_READ', 'READING', 'FINISHED'].includes(m.status) ? m.status : 'TO_READ', groups: m.groups || [],
     percent: Math.round((m.progress || 0) * 100), opened: m.opened || 0, added: m.added || 0,
     notes: ink ? ink.strokes.length + (ink.notes || []).length : 0, offline: files.has(key + '/' + partFor(kind)), cover: picture,
-    waiting: null, size: m.doc?.size ? size(m.doc.size) : null, place: m.place || null, width: m.width || 0, inkWidth: ink?.layoutWidth || 0
+    aliases: m.aliases || [], waiting: m.wanted && !files.has(key + '/copy') ? 'waiting for your phone or tablet' : null, size: m.doc?.size ? size(m.doc.size) : null, place: m.place || null, width: m.width || 0, inkWidth: ink?.layoutWidth || 0
   };
 }
 
@@ -95,6 +99,7 @@ function route() {
   if (it) { if (open?.item.key !== key) start(it); } else if (loaded) { history.replaceState(null, '', location.pathname); shut(); }
 }
 addEventListener('hashchange', route);
+addEventListener('hashchange', fromBookmark);
 
 function shut() {
   if (!open) return;
@@ -244,9 +249,92 @@ addEventListener('keydown', e => {
   if (e.key === '/' && !open && e.target.tagName !== 'INPUT') { e.preventDefault(); $('search').focus(); }
 });
 
+// ---- adding ----
+
+// Opens a small ELIO window that asks what to do with the page the reader is on.
+const BOOKMARK = "javascript:void open('" + location.origin + location.pathname + "#add?url='+encodeURIComponent(location.href)+'&title='+encodeURIComponent(document.title),'elio-add','width=520,height=640')";
+const small = window.name === 'elio-add' || location.hash.startsWith('#add?') || (sessionStorage.elioAt || '').startsWith('#add?');
+let adding = null, line = Promise.resolve();
+
+function fromBookmark() {
+  if (!location.hash.startsWith('#add?') || !loaded) return;
+  const q = new URLSearchParams(location.hash.slice(5)), url = q.get('url') || '';
+  history.replaceState(null, '', location.pathname);
+  if (/^https?:\/\//.test(url)) home.offer(pageKey(url), q.get('title')); else home.toast('This page has no web address that can be saved.');
+}
+
+/** One thing after the other, so progress stays readable and nothing is added twice. */
+function inLine(name, work) {
+  return line = line.then(async () => {
+    adding = 'Adding ' + name; show();
+    try { return await work(part => { adding = `Adding ${name} · ${Math.round(part * 100)}%`; show(); }); }
+    catch (e) {
+      if (e instanceof drive.NeedsSignIn) { home.toast('Google wants you to sign in again. Then add it once more.'); setTimeout(renew, 1800); } else home.toast(e.message);
+    } finally { adding = null; show(); }
+  });
+}
+const json = o => new Blob([JSON.stringify(o)]);
+
+/** The description comes last: an item appears on the other devices only once its file is complete. */
+async function put({ key, meta, blob, type }, progress) {
+  const there = items.find(i => i.key === key || i.aliases.includes(meta.url));
+  if (there) { home.toast('Already in your library: ' + there.name); return false; }
+  const again = files.has(key + '/meta');                    // it was removed before. A device clears such files, so say first that it is back
+  if (again) await drive.add(key, 'meta', 0, json(meta), 'application/json');
+  if (blob && !files.has(key + '/doc') || blob && again) await drive.add(key, 'doc', 1, blob, type, progress);
+  if (!again) await drive.add(key, 'meta', 0, json(meta), 'application/json');
+  files = await drive.list();
+  items = items.filter(i => i.key !== key).concat(await item(key, meta, async id => files.has(id) ? JSON.parse(await (await drive.read(files.get(id))).text()) : null));
+  show();
+  return true;
+}
+
+function addFiles(list, groups = []) {
+  for (const file of list) inLine(file.name, async progress => {
+    const it = await describeFile(file, groups);
+    if (!await put(it, progress)) return;
+    home.toast('Added: ' + it.meta.title);
+    if (!OFFICE.includes(it.meta.kind)) return;
+    adding = `Turning ${file.name} into a PDF`; show();
+    // If this does not work here, the phone or tablet tries again.
+    const pdf = await drive.convert(it.blob, file.name, it.meta.kind, it.type).catch(e => { if (e instanceof drive.NeedsSignIn) throw e; return null; });
+    if (!pdf) return;
+    await drive.add(it.key, 'view', 1, pdf, 'application/pdf');
+    files = await drive.list();
+    items = items.map(i => i.key === it.key ? { ...i, offline: true } : i);
+  });
+}
+
+function addLink(url, title, groups = []) {
+  inLine(title || url.replace(/^https?:\/\//, ''), async () => {
+    const done = await put(await describeLink(url, title, groups));
+    if (done) home.toast('Saved. Your phone or tablet keeps a copy of the page at its next sync.');
+    if (small) setTimeout(closeWindow, 1600);
+  });
+}
+
+// Files and links can be dropped or pasted anywhere on the library.
+let over = 0;
+const drop = document.getElementById('drop'), ready = () => loaded && !open;
+addEventListener('dragenter', e => { if (ready()) { e.preventDefault(); over++; drop.hidden = false; } });
+addEventListener('dragleave', () => { if (--over <= 0) { over = 0; drop.hidden = true; } });
+addEventListener('dragover', e => { if (ready()) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+addEventListener('drop', e => { over = 0; drop.hidden = true; if (!ready()) return; e.preventDefault(); take(e.dataTransfer); });
+addEventListener('paste', e => { if (ready() && e.target.tagName !== 'INPUT' && take(e.clipboardData)) e.preventDefault(); });
+function take(data) {
+  if (data.files.length) { addFiles([...data.files]); return true; }
+  const url = (data.getData('text/uri-list') || data.getData('text/plain')).split(/\s+/).find(t => /^https?:\/\//.test(t));
+  if (url && !url.startsWith(location.origin + location.pathname)) home.offer(url);
+  return !!url;
+}
+addEventListener('beforeunload', e => { if (adding) e.preventDefault(); });
+
 // ---- what the home screen asks for ----
 
 const does = {
+  import: ({ groups }) => { const pick = document.createElement('input'); Object.assign(pick, { type: 'file', multiple: true, accept: ACCEPT }); pick.onchange = () => addFiles([...pick.files], groups); pick.click(); },
+  add: ({ url, title, groups }) => addLink(url, title, groups),
+  notNow: () => { if (small) closeWindow(); },
   open: ({ url }) => { const it = items.find(i => i.url === url); if (it) { cameFromHome = true; location.hash = 'read/' + it.key; } },
   theme: ({ theme }) => { keep('elioTheme', theme); show(); },
   signIn: () => drive.goSignIn(false),

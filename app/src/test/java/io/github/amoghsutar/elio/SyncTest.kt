@@ -77,6 +77,29 @@ class SyncTest {
     private val u = "https://x.org/"
     private fun note(text: String, anchor: Anchor? = null) = Note(true, 1.5f, 2.25f, -1, text, anchor)
 
+    /** What docs/app/add.js uploads must be understood, and saved by a device exactly once. */
+    @Test fun addedOnAComputer() {
+        val drive = FakeDrive()
+        val a = Device("a", drive); val b = Device("b", drive)
+        a.sync(); b.sync()
+        val key = InkStore.nameFor(u)
+        fun put(part: String, version: Long, text: String) = drive.create(key, part, version, temp.newFile().apply { writeText(text) })
+        put("meta", 0, """{"url":"$u","aliases":[],"kind":"web","title":"X","renamed":false,"added":50,"opened":0,"favourite":false,"status":"TO_READ","groups":["Study"],"progress":0,"width":0,"changedAt":50,"notedAt":0,"wanted":true}""")
+        a.sync()
+        assertTrue(a.library.find(u)!!.wanted && "Study" in a.library.find(u)!!.groups)
+        a.copy(u, "page", 60); a.library.find(u)!!.apply { wanted = false; changedAt = 60 }
+        a.sync(); b.sync()
+        assertFalse(b.library.find(u)!!.wanted)
+        assertEquals(a.view(), b.view())
+        // Removed on a device, then added again on the computer: a second description next to the tombstone.
+        a.library.remove(a.library.find(u)!!, 70); a.sync(); b.sync()
+        assertNull(b.library.find(u))
+        put("meta", 0, """{"url":"$u","aliases":[],"kind":"web","title":"Again","added":80,"changedAt":80,"wanted":true}""")
+        b.sync(); a.sync()
+        assertEquals("Again", a.library.find(u)?.title); assertEquals(a.view(), b.view())
+        assertEquals(1, drive.files.values.count { it.file.part == "meta" })
+    }
+
     @Test fun aNewDeviceGetsEverything() {
         val drive = FakeDrive()
         val a = Device("a", drive); val b = Device("b", drive)

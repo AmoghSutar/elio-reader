@@ -63,10 +63,23 @@ def add(key, part, body):
     listing.append(dict(id=f'{key}-{part}', size=str(len(body)), md5Checksum=hashlib.md5(body).hexdigest(), createdTime='1', appProperties=dict(elio='1', key=key, part=part, version='1')))
 def meta(url, title, kind='web'):
     return dict(url=url, aliases=[], kind=kind, title=title, added=1, opened=2, favourite=False, status='READING', groups=['Study'], progress=.3, place=None, width=1000)
+made = []
 def drive(route):
-    r, free = route.request, {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*'}
+    r, free = route.request, {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*, authorization', 'Access-Control-Allow-Methods': '*'}
     if r.method == 'OPTIONS': return route.fulfill(status=200, headers=free)
-    assert r.method == 'GET', f'the computer version must only read, but asked for {r.method}'
+    if '/upload/' in r.url and r.method == 'POST' and 'multipart' in r.url:
+        raw, mark = r.post_data_buffer, r.headers['content-type'].split('boundary=')[1].encode()
+        parts = raw.split(b'--' + mark)
+        about, body = json.loads(parts[1].split(b'\r\n\r\n', 1)[1]), parts[2].split(b'\r\n\r\n', 1)[1][:-2]
+        made.append((about, body))
+        if 'appProperties' not in about: return route.fulfill(json=dict(id='google-doc'), headers=free)
+        p = about['appProperties']; assert about['parents'] == ['folder']
+        add(p['key'], p['part'], body)
+        return route.fulfill(json=listing[-1], headers=free)
+    if r.method == 'DELETE': assert r.url.endswith('/files/google-doc'), 'only its own helper document may be deleted'; return route.fulfill(status=204, headers=free)
+    assert r.method == 'GET', f'the computer version may only read and add, but asked for {r.method} {r.url}'
+    if '/export' in r.url: return route.fulfill(body=b'%PDF-1.4 converted', headers=free)
+    if 'google-apps.folder' in r.url: return route.fulfill(json=dict(files=[dict(id='folder', createdTime='1')]), headers=free)
     if '/about' in r.url: return route.fulfill(json=dict(user=dict(emailAddress='me@example.org'), storageQuota={}), headers=free)
     if 'alt=media' in r.url: return route.fulfill(body=bodies[r.url.split('/files/')[1].split('?')[0]], headers=free)
     route.fulfill(json=dict(files=listing), headers=free)
@@ -117,6 +130,33 @@ with sync_playwright() as p:
     web.click('.card:has-text("Only a link") .open'); web.wait_for_selector('#note:has-text("Not saved yet")'); web.click('#back')
     read('Blanks itself'); web.wait_for_timeout(2500); assert len(web.frames[-1].inner_text('body')) > 5000, 'a page that blanks itself must be shown without scripts'
     web.reload(); web.wait_for_selector('#paper iframe'); web.click('#back')
+    # Adding: a file into a group, the same file again, a Word file, a link from the bookmark, and something removed before.
+    web.click('#add'); web.click('#sheet .row:has-text("Study")')
+    with web.expect_file_chooser() as pick: web.click('text=Choose files')
+    pick.value.set_files([dict(name='Lecture 1.pdf', mimeType='application/pdf', buffer=pdf), dict(name='Plan.docx', mimeType='', buffer=b'word'), dict(name='x.zip', mimeType='', buffer=b'zip')])
+    web.wait_for_selector('.card:has-text("Lecture 1")'); web.wait_for_selector('.card:has-text("Plan")'); web.wait_for_timeout(1500)
+    described = [json.loads(b) for a, b in made if a.get('appProperties', {}).get('part') == 'meta']
+    url = 'https://d' + hashlib.sha256(pdf).hexdigest()[:32] + '.elio.local/'
+    assert described[0]['url'] == url and described[0]['groups'] == ['Study'] and described[0]['doc']['size'] == len(pdf)
+    assert [a['appProperties']['part'] for a, b in made if 'appProperties' in a] == ['doc', 'meta', 'doc', 'meta', 'view'], made
+    assert made[0][0]['appProperties']['key'] == hashlib.sha256(url.encode()).hexdigest()[:32] and made[0][1] == pdf
+    before = len(made)
+    web.click('#add')
+    with web.expect_file_chooser() as pick: web.click('text=Choose files')
+    pick.value.set_files([dict(name='Copy.pdf', mimeType='', buffer=pdf)]); web.wait_for_selector('#toast.on:has-text("Already in your library")'); assert len(made) == before
+    lecture = read('Lecture 1'); assert 'Paragraph 3.' in lecture.inner_text('body'); web.click('#back')
+    web.evaluate("location.hash = '#add?url=' + encodeURIComponent('https://news.example/a?b=1#part') + '&title=' + encodeURIComponent('A & B')")
+    web.wait_for_selector('#sheet:has-text("A & B")'); web.click('#sheet .big.main'); web.wait_for_selector('.card:has-text("A & B"):has-text("waiting for your phone")')
+    link = json.loads(made[-1][1]); assert link['url'] == 'https://news.example/a?b=1' and link['wanted'] is True, link
+    listing[:] = [f for f in listing if f['appProperties']['key'] != 'dd']
+    gone = hashlib.sha256(b'https://gone.example/').hexdigest()[:32]; add(gone, 'meta', dict(url='https://gone.example/', removedAt=5))
+    web.reload(); web.wait_for_selector('.card'); web.fill('#search', 'https://gone.example'); web.press('#search', 'Enter'); web.click('#sheet .big.main')
+    web.wait_for_selector('.card:has-text("gone.example")'); web.reload(); web.wait_for_selector('.card:has-text("gone.example")')
+    web.click('#add'); web.wait_for_timeout(300); web.screenshot(path='/tmp/add.png'); href = web.get_attribute('#sheet a.drag', 'href'); web.keyboard.press('Escape')
+    other = context.new_page(); context.route('https://shop.example/**', lambda r: r.fulfill(body='<title>Shop 1</title>', content_type='text/html')); other.goto('https://shop.example/x')
+    with other.expect_popup() as up: other.evaluate(href.replace('javascript:', '', 1))
+    assert '#add?url=https%3A%2F%2Fshop.example%2Fx&title=Shop%201' in up.value.url, up.value.url
+    up.value.close(); other.close()
     web.click('#account'); web.click('text=Sign out'); web.wait_for_selector('#welcome:has-text("Continue with Google")')
     assert web.evaluate('caches.keys().then(k => k.length)') == 0 and not web.evaluate('sessionStorage.elioToken || localStorage.elioEmail')
     browser.close()

@@ -39,6 +39,8 @@ class Page(var url: String) {
     var savedAt = 0L
     /** Waiting for an offline copy. Survives closing the app. */
     var wantsCopy = false
+    /** Added on a computer, which cannot save web pages. The first phone or tablet that sees it does. */
+    var wanted = false
     /** The layout width used when saving, or 0. */
     var width = 0
     var notes = 0
@@ -55,7 +57,7 @@ class Page(var url: String) {
     fun toJson(): JSONObject = JSONObject().put("url", url).put("aliases", JSONArray(aliases)).put("kind", kind).put("title", title)
         .put("renamed", renamed).put("added", added).put("opened", opened).put("favourite", favourite).put("status", status.name)
         .put("groups", JSONArray(groups)).put("progress", progress).put("place", place)
-        .put("savedAt", savedAt).put("wantsCopy", wantsCopy).put("width", width).put("notes", notes).put("coverAt", coverAt).put("changedAt", changedAt).put("notedAt", notedAt)
+        .put("savedAt", savedAt).put("wantsCopy", wantsCopy).put("width", width).put("notes", notes).put("coverAt", coverAt).put("changedAt", changedAt).put("notedAt", notedAt).put("wanted", wanted)
 
     companion object {
         fun fromJson(o: JSONObject) = Page(o.getString("url")).apply {
@@ -72,6 +74,7 @@ class Page(var url: String) {
             place = if (o.isNull("place")) null else o.optString("place")
             savedAt = o.optLong("savedAt")
             wantsCopy = o.optBoolean("wantsCopy")
+            wanted = o.optBoolean("wanted")
             width = o.optInt("width")
             notes = o.optInt("notes")
             coverAt = o.optLong("coverAt")

@@ -74,7 +74,7 @@ const hueOf = item => COLOURS[hash(item.site + item.kind) % COLOURS.length];
 
 let state = null, tab = 'all', group = null, drawn = '';
 const TABS = { all: ['All', () => true], favourite: ['Favourites', i => i.favourite], TO_READ: ['To read', i => i.status === 'TO_READ'], READING: ['Reading', i => i.status === 'READING'], FINISHED: ['Finished', i => i.status === 'FINISHED'] };
-const KINDS = { web: null, pdf: 'PDF', doc: 'Word', sheet: 'Excel', slides: 'Slides', html: 'HTML', text: 'Text' };
+const KINDS = { web: null, pdf: 'PDF', doc: 'Word', sheet: 'Excel', slides: 'Slides', html: 'HTML', text: 'Text', book: 'Book' };
 
 /** A cover: the page's own picture, or a drawn one in the site's colour. */
 function cover(item, big) {
@@ -138,7 +138,7 @@ function draw(fresh = false) {
   const last = items.find(i => i.opened && i.status !== 'FINISHED');
 
   if (!items.length) {
-    main.append(el('div', { className: 'empty' }, loop('big'), el('h2', {}, 'Nothing here yet'), el('p', {}, state.viewOnly ? 'Pages and files you add in ELIO on your phone or tablet show up here after they sync.' : 'Tap + to paste a link or import a file. You can also share a page to ELIO from any app.')));
+    main.append(el('div', { className: 'empty' }, loop('big'), el('h2', {}, 'Nothing here yet'), el('p', {}, state.viewOnly ? 'Press + to add files or a link. What you add on your phone or tablet shows up here after it syncs.' : 'Tap + to paste a link or import a file. You can also share a page to ELIO from any app.')));
   } else {
     if (last && tab === 'all' && !group && !words.length) main.append(el('section', { className: 'block' },
       el('button', { className: 'hero', on: () => act('open', { url: last.url }) },
@@ -224,7 +224,23 @@ function groupSheet(name) {
     row('Delete group', 'bin', () => { act('deleteGroup', { name }); close(); }, 'The items in it stay in your library', 'danger')]);
   sheetOpen = null;
 }
+/** On a computer: rows to choose the groups of something that is being added. */
+let into = [];
+const intoRows = again => state.groups.length ? [el('h4', {}, 'Put it in'), ...state.groups.map(g => el('button', { className: 'row', hue: g.colour, ariaPressed: String(into.includes(g.name)),
+  on: () => { into = into.includes(g.name) ? into.filter(x => x !== g.name) : [...into, g.name]; again(); } }, el('span', { className: 'blob' }), el('span', {}, g.name), tick(into.includes(g.name))))] : [];
+function addHere(typed = '') {
+  const f = el('input', { className: 'field', type: 'url', placeholder: 'Paste a link', autocomplete: 'off', value: typed });
+  const ok = () => { const u = address(f.value); if (!u) return toast('That does not look like a web address'); act('add', { url: u, groups: into }); close(); };
+  f.addEventListener('keydown', e => { if (e.key === 'Enter') ok(); });
+  sheet(() => [el('h2', {}, 'Add to ELIO'), el('button', { className: 'big main', on: () => { act('import', { groups: into }); close(); } }, 'Choose files'),
+    el('p', {}, 'PDF, ebooks (EPUB), Word, Excel, PowerPoint, HTML and text. You can also drop files or links anywhere on this page.'),
+    el('div', { className: 'pair' }, f, el('button', { className: 'big', on: ok }, 'Save link')), ...intoRows(() => addHere(f.value)),
+    el('h4', {}, 'While you browse'), el('p', {}, 'Drag this button to your bookmarks bar (Ctrl+Shift+B shows the bar). Click it there on any page to save that page.'),
+    el('a', { className: 'big drag', href: state.bookmark, on: e => { e.preventDefault(); toast('Drag it up to your bookmarks bar'); } }, 'Save to ELIO')]);
+  sheetOpen = null;
+}
 function addSheet() {
+  if (state.viewOnly) { into = group ? [group] : []; return addHere(); }
   const f = el('input', { className: 'field', type: 'url', placeholder: 'Paste a link', enterKeyHint: 'go', autocapitalize: 'off' });
   f.addEventListener('keydown', e => { if (e.key === 'Enter') { const u = address(f.value); u ? offer(u) : toast('That does not look like a web address'); } });
   sheet(() => [el('h2', {}, 'Add to ELIO'), f,
@@ -232,7 +248,13 @@ function addSheet() {
     state.can.import && row('Import files', 'file', () => { act('import'); close(); }, state.can.office ? 'PDF, Word, Excel, PowerPoint, HTML and text' : 'PDF, HTML and text')]);
   sheetOpen = null;
 }
-function offer(url) {
+function offer(url, title = null, fresh = true) {
+  if (state.viewOnly) {
+    if (fresh) into = group ? [group] : [];
+    sheet(() => [el('h2', {}, title || 'Save this link?'), el('p', {}, url), ...intoRows(() => offer(url, title, false)), el('div', { className: 'pair' },
+      el('button', { className: 'big', on: () => { close(); act('notNow'); } }, 'Cancel'), el('button', { className: 'big main', on: () => { act('add', { url, title, groups: into }); $('search').value = ''; close(); } }, 'Save'))]);
+    sheetOpen = null; return;
+  }
   sheet(() => [el('h2', {}, 'What would you like to do?'), el('p', {}, url), el('div', { className: 'pair' },
     el('button', { className: 'big', on: () => { act('later', { url }); $('search').value = ''; close(); } }, 'Save for later'),
     el('button', { className: 'big main', on: () => { act('open', { url }); $('search').value = ''; close(); } }, 'Open now'))]);
@@ -310,8 +332,8 @@ const home = window.home = {
     $('saving').hidden = !state.saving; $('saving').textContent = state.saving || '';
     welcome(state.welcome);
     if (sheetOpen) sheet(sheetOpen);
-    $('add').hidden = !!state.viewOnly;
-    if (state.viewOnly) $('search').placeholder = 'Search';
+    $('add').hidden = state.viewOnly && !state.can.add;
+    if (state.viewOnly && !state.can.add) $('search').placeholder = 'Search';
     draw(first);
   },
   offer, toast,
@@ -328,6 +350,6 @@ $('theme').addEventListener('click', () => act('theme', { theme: document.docume
 $('account').addEventListener('click', settings);
 $('add').addEventListener('click', addSheet);
 $('search').addEventListener('input', () => draw());
-$('search').addEventListener('keydown', e => { if (e.key === 'Enter') { const u = address(e.target.value); e.target.blur(); if (u && !state.viewOnly) offer(u); } });
+$('search').addEventListener('keydown', e => { if (e.key === 'Enter') { const u = address(e.target.value); e.target.blur(); if (u && (!state.viewOnly || state.can.add)) offer(u); } });
 if (innerWidth < 520) $('search').placeholder = 'Search';
 act('ready');

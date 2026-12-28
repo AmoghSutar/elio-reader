@@ -496,6 +496,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
                     syncText = getString(if (large) R.string.sync_done else R.string.sync_done_metered, time)
                 }.onFailure { syncProblem = it !is java.io.IOException || it is DriveClient.DriveProblem; syncText = explain(it) }
                 if (changed) { sizes.clear(); library.changed(); addMissingCovers() }
+                if (result.isSuccess) saveWanted()
                 if (inLibrary) refreshHome()
                 syncSoon(if (syncAgain) 3_000 else 60_000)
             }
@@ -612,6 +613,11 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         saveNext()
     }
 
+    private val triedWanted = mutableSetOf<String>()
+
+    /** Links added on a computer: the first device that sees one saves the page. Once per start, so a page that is gone is not asked for forever. */
+    private fun saveWanted() = library.pages.filter { it.wanted && it.savedAt == 0L && it.kind == "web" && triedWanted.add(it.url) }.forEach(::saveOffline)
+
     private fun saveNext() {
         if (saving != null) return
         val page = queue.removeFirstOrNull() ?: return
@@ -632,6 +638,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
                     if (saved.title.isNotBlank() && !renamed) title = saved.title
                     if (saved.cover) coverAt = System.currentTimeMillis()
                     savedAt = System.currentTimeMillis()
+                    if (wanted) { wanted = false; changedAt = savedAt }
                     this.width = saved.width
                     toast(getString(R.string.saved, name))
                 } else onDisk { copyFolder(saved.url).deleteRecursively() }

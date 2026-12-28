@@ -106,7 +106,7 @@ class DeviceFiles(private val library: Library, private val ink: InkStore, priva
         val p = library.pages.find { it.url == url } ?: Page(url).also { library.pages += it }
         p.kind = from.kind; p.title = from.title; p.renamed = from.renamed; p.added = from.added; p.opened = from.opened
         p.favourite = from.favourite; p.status = from.status; p.progress = from.progress; p.place = from.place
-        p.changedAt = from.changedAt; p.notedAt = from.notedAt
+        p.changedAt = from.changedAt; p.notedAt = from.notedAt; p.wanted = from.wanted
         if (p.width == 0) p.width = from.width
         p.groups.clear(); p.groups += from.groups
         p.aliases += from.aliases
@@ -122,6 +122,7 @@ class DeviceFiles(private val library: Library, private val ink: InkStore, priva
             .put("groups", JSONArray(p.groups.sorted())).put("progress", p.progress).put("place", p.place).put("width", p.width)
             .put("changedAt", p.changedAt).put("notedAt", p.notedAt)
             .put("doc", info?.let { JSONObject().put("name", it.optString("name")).put("mime", it.optString("mime")).put("kind", it.optString("kind")).put("size", it.optLong("size")) })
+            .apply { if (p.wanted) put("wanted", true) }       // left out otherwise, which is also what older versions write
 
     private fun groupsJson(groups: List<Group>) = JSONArray().also { a -> groups.forEach { a.put(it.toJson()) } }.toString()
     private fun groupsFrom(text: String) = JSONArray(text).let { a -> List(a.length()) { Group.fromJson(a.getJSONObject(it)) } }
@@ -183,7 +184,7 @@ class DeviceFiles(private val library: Library, private val ink: InkStore, priva
                 val p = page(key)
                 if (p != null) {
                     copyOf(key).deleteRecursively()
-                    if (fresh.renameTo(copyOf(key))) { p.savedAt = version; p.wantsCopy = false }
+                    if (fresh.renameTo(copyOf(key))) { p.savedAt = version; p.wantsCopy = false; p.wanted = false }
                     saveLibrary()
                 }
             }
