@@ -126,7 +126,8 @@ class DeviceFiles(private val library: Library, private val ink: InkStore, priva
             .put("changedAt", p.changedAt).put("notedAt", p.notedAt)
             .put("doc", info?.let { JSONObject().put("name", it.optString("name")).put("mime", it.optString("mime")).put("kind", it.optString("kind")).put("size", it.optLong("size")) })
             .apply {
-                if (p.folders.isNotEmpty()) put("folders", JSONObject(p.folders.toMap()))
+                // Also when it is empty, or taking the last item out of a folder would look like an older version that says nothing about folders.
+                if (p.groups.isNotEmpty()) put("folders", JSONObject(p.folders.toMap()))
                 if (p.startedAt > 0) put("startedAt", p.startedAt)
                 if (p.finishedAt > 0) put("finishedAt", p.finishedAt)
                 if (p.wanted) put("wanted", true)
