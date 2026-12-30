@@ -1,5 +1,18 @@
 # What changed
 
+## 0.9.0
+
+A tidier home screen, folders inside groups, and dates.
+
+- **Recent first.** The home screen shows the last five items instead of everything. "All" is one tap away.
+- **Folders inside groups**, for example one for each course. A group or folder opens on a page of its own.
+- **Sort** by name, last opened, date added, last written on, date finished, or in your own order. "Lecture 2" comes before "Lecture 10".
+- **A list or covers**, whichever you like better, remembered for each folder.
+- **Choose several items** and move, finish or remove them together.
+- **Dates.** Every item shows the one that matters now. Its menu has them all, now also when you started and finished it.
+- **The logo is a home button**, also while you read.
+- The computer version has all of this too, except changing folders.
+
 ## 0.8.0
 
 - Ebooks (EPUB) with chapters, contents and text size. Your notes and highlights stay on their words, whatever the size or device.

@@ -62,6 +62,8 @@ class HomeScreen(activity: Activity, covers: File, private val onAction: (JSONOb
     fun offer(url: String) = run("home.offer(${JSONObject.quote(url)})")
     fun found(text: String, list: JSONArray) = run("home.found(${JSONObject.quote(text)}, $list)")
     fun toast(text: String) = run("home.toast(${JSONObject.quote(text)})")
+    /** The first screen, whatever was open. */
+    fun top() = run("home.top()")
     fun back(then: (Boolean) -> Unit) = evaluateJavascript("home.back()") { then(it == "true") }
 
     companion object {
@@ -70,7 +72,8 @@ class HomeScreen(activity: Activity, covers: File, private val onAction: (JSONOb
         fun item(p: Page, waiting: String?, size: String?, here: Boolean): JSONObject = JSONObject()
             .put("url", p.url).put("name", p.name).put("site", p.site).put("kind", p.kind).put("favourite", p.favourite)
             .put("status", p.status.name).put("groups", JSONArray(p.groups)).put("percent", (p.progress * 100).roundToInt())
-            .put("opened", p.opened).put("added", p.added).put("notes", p.notes).put("offline", here)
+            .put("opened", p.opened).put("added", p.added).put("notes", p.notes)
+            .put("folders", JSONObject(p.folders.toMap())).put("noted", p.notedAt).put("started", p.startedAt).put("finished", p.finishedAt).put("saved", if (p.kind == "web") p.savedAt else 0).put("offline", here)
             .put("cover", if (p.coverAt > 0) "/covers/${p.key}.jpg?${p.coverAt}" else null).put("waiting", waiting).put("size", size)
     }
 }

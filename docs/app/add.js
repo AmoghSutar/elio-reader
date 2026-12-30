@@ -13,21 +13,22 @@ export const keyOf = url => hex(new TextEncoder().encode(url));
 /** The same article with a different #section is still the same page. */
 export const pageKey = url => { const u = url.split('#')[0]; return /^https?:\/\/[^/]+$/.test(u) ? u + '/' : u; };
 
-const about = (url, kind, title, groups, now) => ({ url, aliases: [], kind, title, renamed: false, added: now, opened: 0, favourite: false, status: 'TO_READ', groups: [...groups].sort(), progress: 0, width: 0, changedAt: now, notedAt: 0 });
+const about = (url, kind, title, groups, folders, now) => ({ url, aliases: [], kind, title, renamed: false, added: now, opened: 0, favourite: false, status: 'TO_READ', groups: [...groups].sort(), progress: 0, width: 0, changedAt: now, notedAt: 0,
+  ...(Object.keys(folders).some(g => groups.includes(g)) ? { folders: Object.fromEntries(Object.entries(folders).filter(([g]) => groups.includes(g))) } : {}) });
 
-export async function describeFile(file, groups) {
+export async function describeFile(file, groups, folders = {}) {
   const bytes = await file.arrayBuffer(), end = file.name.split('.').pop().toLowerCase(), start = new TextDecoder('latin1').decode(bytes.slice(0, 5));
   // A real PDF says so itself, whatever its name.
   const kind = start === '%PDF-' ? 'pdf' : KINDS[end] === 'pdf' ? null : KINDS[end];
   if (!kind || !bytes.byteLength) throw new Error(bytes.byteLength ? `ELIO cannot read this kind of file yet: ${file.name}` : `${file.name} is empty`);
   const url = `https://d${await hex(bytes)}.elio.local/`, type = kind === 'pdf' ? TYPES.pdf : TYPES[end];
-  const meta = about(url, kind, file.name.replace(/\.[^.]+$/, '') || file.name, groups, Date.now());
+  const meta = about(url, kind, file.name.replace(/\.[^.]+$/, '') || file.name, groups, folders, Date.now());
   meta.doc = { name: file.name, mime: type, kind, size: bytes.byteLength };
   return { key: await keyOf(url), meta, type, blob: new Blob([bytes]) };
 }
 
-export async function describeLink(address, title, groups) {
-  const url = pageKey(address), meta = about(url, 'web', (title || '').trim().slice(0, 300), groups, Date.now());
+export async function describeLink(address, title, groups, folders = {}) {
+  const url = pageKey(address), meta = about(url, 'web', (title || '').trim().slice(0, 300), groups, folders, Date.now());
   meta.wanted = true;      // a phone or tablet saves the page at its next sync
   return { key: await keyOf(url), meta };
 }

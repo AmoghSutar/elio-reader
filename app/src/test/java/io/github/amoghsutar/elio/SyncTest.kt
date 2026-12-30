@@ -341,4 +341,38 @@ class SyncTest {
         assertNull("nothing to install", Release.from("""{"tag_name":"v0.8.0","assets":[]}"""))
         assertNull("not finished", Release.from("""{"tag_name":"v0.8.0","draft":true,"assets":[{"name":"a.apk","browser_download_url":"x"}]}"""))
     }
+
+    @Test fun foldersTravel() {
+        val drive = FakeDrive()
+        val a = Device("tablet", drive); val b = Device("phone", drive)
+        val url = "https://a.b/"; val other = "https://a.b/2"
+        a.library.editGroup(null, "Study", "lime", 1)
+        a.library.editFolder("Study", null, "Control", 1)
+        a.page(url, 1); a.page(other, 1)
+        a.library.move(a.library.find(url)!!, "Study", "Control", 2)
+        a.library.find(url)!!.run { mark(Status.READING, 3); mark(Status.FINISHED, 9) }
+        a.sync(); b.sync()
+        b.library.find(url)!!.run { assertEquals(mapOf("Study" to "Control"), folders.toMap()); assertEquals(3, startedAt); assertEquals(9, finishedAt) }
+        assertEquals(listOf("Control"), b.library.groups.single { it.name == "Study" }.folders.map { it.name })
+        // Both change the same group at once: a new folder here, another one and a new order there.
+        a.library.editFolder("Study", null, "Vision", 4)
+        b.library.editFolder("Study", null, "Data", 4)
+        b.library.look("Study", "Control", JSONObject("""{"sort":"own","order":["x","y"]}"""))
+        a.sync(); b.sync(); a.sync()
+        for (d in listOf(a, b)) {
+            val g = d.library.groups.single { it.name == "Study" }
+            assertEquals(listOf("Control", "Data", "Vision"), g.folders.map { it.name }.sorted())
+            assertTrue("own" in g.folders.single { it.name == "Control" }.look)
+        }
+        val writes = drive.writes; a.sync(); b.sync(); assertEquals("quiet once both agree", writes, drive.writes)
+        // Renaming takes the items along, deleting leaves them in the group.
+        b.library.editFolder("Study", "Control", "Control Theory", 20); b.sync(); a.sync()
+        assertEquals("Control Theory", a.library.find(url)!!.folders["Study"])
+        a.library.deleteFolder("Study", "Control Theory", 30); a.sync(); b.sync()
+        b.library.find(url)!!.run { assertTrue(folders.isEmpty()); assertEquals(setOf("Study"), groups.toSet()) }
+        // An older ELIO knows nothing about folders. What it leaves out is not gone.
+        b.library.move(b.library.find(other)!!, "Study", "Data", 40)
+        val mine = JSONObject("""{"url":"u","changedAt":50,"groups":["Study"]}"""); val theirs = JSONObject("""{"url":"u","changedAt":40,"groups":["Study"],"folders":{"Study":"Data"}}""")
+        assertEquals("Data", Merge.entry(null, mine, theirs).getJSONObject("folders").getString("Study"))
+    }
 }

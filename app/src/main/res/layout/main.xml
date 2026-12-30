@@ -15,6 +15,7 @@
 
         <LinearLayout android:id="@+id/bar" android:layout_width="match_parent" android:layout_height="60dp" android:background="@color/paper"
             android:clickable="true" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="8dp">
+            <ImageButton android:id="@+id/logo" android:layout_width="48dp" android:layout_height="48dp" android:background="?android:attr/selectableItemBackgroundBorderless" android:padding="6dp" android:scaleType="fitCenter" android:src="@drawable/ic_badge" android:contentDescription="@string/start_page" android:tooltipText="@string/start_page" />
             <ImageButton android:id="@+id/home" style="@style/IconTool" android:src="@drawable/ic_back" android:contentDescription="@string/library" android:tooltipText="@string/library" />
             <!-- Only a label. A text field here would catch the pen: Android turns strokes near one into typed letters. -->
             <LinearLayout android:id="@+id/title_box" android:layout_width="0dp" android:layout_height="48dp" android:layout_marginHorizontal="4dp" android:layout_weight="1"
