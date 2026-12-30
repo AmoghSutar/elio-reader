@@ -84,6 +84,9 @@ function elioInk(port, { ink, hidden, url }, { zoomed, other } = {}) {
       const g = node('g', {}, s.highlighter ? marker(s) : pen(s));
       svgs[s.highlighter ? 0 : 1].append(g); put(s, g);
     }
+    // Ink can reach below the page's own end. This makes the page scroll that far.
+    let low = 0; for (const s of ink?.strokes || []) low = Math.max(low, s.points[1] || 0); for (const n of ink?.notes || []) low = Math.max(low, n.y);
+    if (low) { const end = make.call(document, 'div'); end.style.cssText = `position:absolute;left:0;top:${low + 80}px;width:1px;height:1px`; over.root.append(end); }
     for (const n of ink?.notes || []) {
       const e = make.call(document, 'div');
       if (n.comment) {

@@ -90,7 +90,7 @@ async function item(key, m, json) {
   return {
     key, url: m.url, kind, name: (m.title || '').trim() || m.url.split('://').pop().replace(/\/$/, ''),
     site: kind === 'web' ? m.url.split('://').pop().split('/')[0].replace(/^www\./, '') : '',
-    favourite: !!m.favourite, status: ['TO_READ', 'READING', 'FINISHED'].includes(m.status) ? m.status : 'TO_READ', groups: m.groups || [],
+    favourite: !!m.favourite, status: ['TO_READ', 'READING', 'FINISHED'].includes(m.status) ? m.status : 'TO_READ', groups: m.groups || [], folders: m.folders || {}, noted: m.notedAt || 0, started: m.startedAt || 0, finished: m.finishedAt || 0,
     percent: Math.round((m.progress || 0) * 100), opened: m.opened || 0, added: m.added || 0,
     typed: (ink?.notes || []).map(n => n.text).join('\n'),
     notes: ink ? countNotes(ink) : 0, offline: files.has(key + '/' + partFor(kind)), cover: picture,
@@ -322,9 +322,9 @@ async function put({ key, meta, blob, type }, progress) {
   return true;
 }
 
-function addFiles(list, groups = []) {
+function addFiles(list, groups = [], folders = {}) {
   for (const file of list) inLine(file.name, async progress => {
-    const it = await describeFile(file, groups);
+    const it = await describeFile(file, groups, folders);
     if (!await put(it, progress)) return;
     home.toast('Added: ' + it.meta.title);
     if (!OFFICE.includes(it.meta.kind)) return;
@@ -338,9 +338,9 @@ function addFiles(list, groups = []) {
   });
 }
 
-function addLink(url, title, groups = []) {
+function addLink(url, title, groups = [], folders = {}) {
   inLine(title || url.replace(/^https?:\/\//, ''), async () => {
-    const done = await put(await describeLink(url, title, groups));
+    const done = await put(await describeLink(url, title, groups, folders));
     if (done) home.toast('Saved. Your phone or tablet keeps a copy of the page at its next sync.');
     if (small) setTimeout(closeWindow, 1600);
   });
@@ -355,7 +355,7 @@ addEventListener('dragover', e => { if (ready()) { e.preventDefault(); e.dataTra
 addEventListener('drop', e => { over = 0; drop.hidden = true; if (!ready()) return; e.preventDefault(); take(e.dataTransfer); });
 addEventListener('paste', e => { if (ready() && e.target.tagName !== 'INPUT' && take(e.clipboardData)) e.preventDefault(); });
 function take(data) {
-  if (data.files.length) { addFiles([...data.files]); return true; }
+  if (data.files.length) { addFiles([...data.files], ...home.place()); return true; }
   const url = (data.getData('text/uri-list') || data.getData('text/plain')).split(/\s+/).find(t => /^https?:\/\//.test(t));
   if (url && !url.startsWith(location.origin + location.pathname)) home.offer(url);
   return !!url;
@@ -365,8 +365,8 @@ addEventListener('beforeunload', e => { if (adding) e.preventDefault(); });
 // ---- what the home screen asks for ----
 
 const does = {
-  import: ({ groups }) => { const pick = document.createElement('input'); Object.assign(pick, { type: 'file', multiple: true, accept: ACCEPT }); pick.onchange = () => addFiles([...pick.files], groups); pick.click(); },
-  add: ({ url, title, groups }) => addLink(url, title, groups),
+  import: ({ groups, folders }) => { const pick = document.createElement('input'); Object.assign(pick, { type: 'file', multiple: true, accept: ACCEPT }); pick.onchange = () => addFiles([...pick.files], groups, folders); pick.click(); },
+  add: ({ url, title, groups, folders }) => addLink(url, title, groups, folders),
   find: async ({ text }) => {
     const soft = e => { if (e instanceof drive.NeedsSignIn) throw e; return ''; };
     try {

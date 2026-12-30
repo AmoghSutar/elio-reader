@@ -8,14 +8,31 @@ import java.nio.file.StandardCopyOption
 
 enum class Status { TO_READ, READING, FINISHED }
 
-/** [cover] is the wallpaper chosen in the home screen, or empty to pick one from the name. */
-data class Group(val name: String, val colour: String, val cover: String = "") {
-    /** The cover is left out when empty, which is also what older versions write. */
-    fun toJson(): JSONObject = JSONObject().put("name", name).put("colour", colour).apply { if (cover.isNotEmpty()) put("cover", cover) }
+/** A folder inside a group. [look] is how it is sorted and shown: a small JSON object that only the home screen reads. */
+data class Folder(val name: String, val look: String = "") {
+    fun toJson(): JSONObject = JSONObject().put("name", name).apply { if (look.isNotEmpty()) put("look", JSONObject(look)) }
+
+    companion object {
+        fun fromJson(o: JSONObject) = Folder(o.getString("name"), tidy(o.optJSONObject("look")))
+        /** The same settings always give the same text. */
+        fun tidy(o: JSONObject?): String = if (o == null || o.length() == 0) "" else
+            JSONObject().also { out -> for (k in o.keys().asSequence().sorted()) out.put(k, o.get(k)) }.toString()
+    }
+}
+
+/** [cover] is the wallpaper chosen in the home screen, or empty to pick one from the name. [look] is as in [Folder]. */
+data class Group(val name: String, val colour: String, val cover: String = "", val look: String = "", val folders: List<Folder> = emptyList()) {
+    /** What is empty is left out, which is also what older versions write. */
+    fun toJson(): JSONObject = JSONObject().put("name", name).put("colour", colour).apply {
+        if (cover.isNotEmpty()) put("cover", cover)
+        if (look.isNotEmpty()) put("look", JSONObject(look))
+        if (folders.isNotEmpty()) put("folders", JSONArray().also { a -> folders.forEach { a.put(it.toJson()) } })
+    }
 
     companion object {
         val COLOURS = listOf("lime", "violet", "coral", "sky", "pink", "amber")
-        fun fromJson(o: JSONObject) = Group(o.getString("name"), o.getString("colour"), o.optString("cover"))
+        fun fromJson(o: JSONObject) = Group(o.getString("name"), o.getString("colour"), o.optString("cover"), Folder.tidy(o.optJSONObject("look")),
+            o.optJSONArray("folders")?.let { a -> List(a.length()) { Folder.fromJson(a.getJSONObject(it)) } }.orEmpty())
     }
 }
 
@@ -33,6 +50,11 @@ class Page(var url: String) {
     var favourite = false
     var status = Status.TO_READ
     val groups = mutableSetOf<String>()
+    /** The folder it is in, for each group that has it in one. */
+    val folders = sortedMapOf<String, String>()
+    /** When it was first opened, and when it was marked as finished. 0 if that was before ELIO noted it. */
+    var startedAt = 0L
+    var finishedAt = 0L
     var progress = 0.0
     /** Where the reader stopped, as reported by elio.js. */
     var place: String? = null
@@ -58,6 +80,13 @@ class Page(var url: String) {
         .put("renamed", renamed).put("added", added).put("opened", opened).put("favourite", favourite).put("status", status.name)
         .put("groups", JSONArray(groups)).put("progress", progress).put("place", place)
         .put("savedAt", savedAt).put("wantsCopy", wantsCopy).put("width", width).put("notes", notes).put("coverAt", coverAt).put("changedAt", changedAt).put("notedAt", notedAt).put("wanted", wanted)
+        .put("folders", JSONObject(folders.toMap())).put("startedAt", startedAt).put("finishedAt", finishedAt)
+
+    fun mark(as_: Status, now: Long) {
+        if (as_ != status) finishedAt = if (as_ == Status.FINISHED) now else 0
+        if (as_ == Status.READING && startedAt == 0L) startedAt = now
+        status = as_
+    }
 
     companion object {
         fun fromJson(o: JSONObject) = Page(o.getString("url")).apply {
@@ -80,6 +109,9 @@ class Page(var url: String) {
             coverAt = o.optLong("coverAt")
             changedAt = o.optLong("changedAt", added)
             notedAt = o.optLong("notedAt")
+            o.optJSONObject("folders")?.let { f -> for (g in f.keys()) folders[g] = f.getString(g) }
+            startedAt = o.optLong("startedAt")
+            finishedAt = o.optLong("finishedAt")
         }
     }
 }
@@ -120,6 +152,7 @@ class Library(private val file: File, private val copies: File) {
         }
         target.aliases += page.aliases + page.url
         target.groups += page.groups
+        for ((g, f) in page.folders) target.folders.putIfAbsent(g, f)
         target.favourite = target.favourite || page.favourite
         target.changedAt = now
         pages.remove(page)
@@ -129,17 +162,47 @@ class Library(private val file: File, private val copies: File) {
     /** Creates a group, or changes the look or name of [old]. */
     fun editGroup(old: String?, name: String, colour: String, now: Long, cover: String = "") {
         val at = groups.indexOfFirst { it.name == (old ?: name) }
-        if (at < 0) groups += Group(name, colour, cover) else groups[at] = Group(name, colour, cover)
-        if (old != null && old != name) for (p in pages) if (p.groups.remove(old)) { p.groups += name; p.changedAt = now }
+        if (at < 0) groups += Group(name, colour, cover) else groups[at] = groups[at].copy(name = name, colour = colour, cover = cover)
+        if (old != null && old != name) for (p in pages) if (p.groups.remove(old)) { p.groups += name; p.folders.remove(old)?.let { p.folders[name] = it }; p.changedAt = now }
     }
 
     fun deleteGroup(name: String, now: Long) {
         groups.removeAll { it.name == name }
-        for (p in pages) if (p.groups.remove(name)) p.changedAt = now
+        for (p in pages) if (p.groups.remove(name)) { p.folders.remove(name); p.changedAt = now }
+    }
+
+    private fun change(group: String, work: Group.() -> Group) { val at = groups.indexOfFirst { it.name == group }; if (at >= 0) groups[at] = groups[at].work() }
+
+    /** Creates a folder in [group], or renames [old]. */
+    fun editFolder(group: String, old: String?, name: String, now: Long) {
+        change(group) { copy(folders = when {
+            old == null -> if (folders.any { it.name == name }) folders else folders + Folder(name)
+            else -> folders.map { if (it.name == old) it.copy(name = name) else it }
+        }) }
+        if (old != null && old != name) for (p in pages) if (p.folders[group] == old) { p.folders[group] = name; p.changedAt = now }
+    }
+
+    /** What is in it stays in the group. */
+    fun deleteFolder(group: String, name: String, now: Long) {
+        change(group) { copy(folders = folders.filter { it.name != name }) }
+        for (p in pages) if (p.folders[group] == name) { p.folders.remove(group); p.changedAt = now }
+    }
+
+    /** How a folder, or the group itself, is sorted and shown. */
+    fun look(group: String, folder: String?, look: JSONObject) = change(group) {
+        if (folder == null) copy(look = Folder.tidy(look)) else copy(folders = folders.map { if (it.name == folder) it.copy(look = Folder.tidy(look)) else it })
+    }
+
+    /** Puts [page] into [folder] of [group], or with null just into the group. */
+    fun move(page: Page, group: String, folder: String?, now: Long) {
+        page.groups += group
+        if (folder == null) page.folders.remove(group) else page.folders[group] = folder
+        page.changedAt = now
     }
 
     /** Adds everything from a backup that is not here yet. What is here wins. */
     fun include(other: Library, hasCopy: (String) -> Boolean) {
+        for ((i, g) in groups.withIndex()) other.groups.find { it.name == g.name }?.let { o -> groups[i] = g.copy(folders = g.folders + o.folders.filter { f -> g.folders.none { it.name == f.name } }) }
         groups += other.groups.filter { g -> groups.none { it.name.equals(g.name, ignoreCase = true) } }
         for (p in other.pages) {
             val mine = find(p.url)
@@ -150,6 +213,7 @@ class Library(private val file: File, private val copies: File) {
                 continue
             }
             mine.groups += p.groups
+            for ((g, f) in p.folders) mine.folders.putIfAbsent(g, f)
             mine.favourite = mine.favourite || p.favourite
             if (mine.title.isBlank()) mine.title = p.title
             if (mine.savedAt == 0L && hasCopy(mine.url)) { mine.savedAt = p.savedAt; mine.width = p.width }

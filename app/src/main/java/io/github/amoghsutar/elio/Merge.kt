@@ -62,6 +62,14 @@ object Merge {
             .put("added", minOf(mine.optLong("added"), theirs.optLong("added")))
             .put("notedAt", maxOf(mine.optLong("notedAt"), theirs.optLong("notedAt")))
             .put("changedAt", maxOf(a, b))
+            .apply {
+                // Left out by versions before 0.9, which is not the same as emptied.
+                if (!has("folders")) (if (newer === mine) theirs else mine).opt("folders")?.let { put("folders", it) }
+                val groups = set(this, "groups").orEmpty()
+                optJSONObject("folders")?.let { f -> put("folders", JSONObject().also { o -> f.keys().asSequence().filter { it in groups }.sorted().forEach { g -> o.put(g, f.getString(g)) } }) }
+                val started = listOf(mine, theirs).map { it.optLong("startedAt") }.filter { it > 0 }.minOrNull()
+                if (started != null) put("startedAt", started)
+            }
     }
 
     /** The avatar. The latest choice wins. */
@@ -73,6 +81,17 @@ object Merge {
 
     fun tombstone(url: String, at: Long): JSONObject = JSONObject().put("url", url).put("removedAt", at)
 
+    private fun folders(base: List<Folder>?, mine: List<Folder>, theirs: List<Folder>): List<Folder> {
+        val old = base?.associateBy { it.name }
+        val a = mine.associateBy { it.name }
+        val b = theirs.associateBy { it.name }
+        return sets(old?.keys, a.keys, b.keys).map { name ->
+            val x = a[name]
+            val y = b[name]
+            if (x == null) y!! else if (y == null || x == y) x else if (x == old?.get(name)) y else if (y == old?.get(name)) x else minOf(x, y, compareBy { it.look })
+        }.sortedBy { it.name }
+    }
+
     fun groups(base: List<Group>?, mine: List<Group>, theirs: List<Group>): List<Group> {
         val old = base?.associateBy { it.name }
         val a = mine.associateBy { it.name }
@@ -81,7 +100,8 @@ object Merge {
             val x = a[name]
             val y = b[name]
             if (x == null) y!! else if (y == null || x == y) x
-            else if (x == old?.get(name)) y else if (y == old?.get(name)) x else minOf(x, y, compareBy({ it.colour }, { it.cover }))
+            else if (x == old?.get(name)) y else if (y == old?.get(name)) x
+            else minOf(x, y, compareBy({ it.colour }, { it.cover }, { it.look })).copy(folders = folders(old?.get(name)?.folders, x.folders, y.folders))
         }
     }
 }

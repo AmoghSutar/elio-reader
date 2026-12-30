@@ -260,6 +260,7 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         val isNew = library.find(d.url) == null
         val page = library.add(d.url, now)
         if (isNew) page.apply { kind = d.kind; title = d.title }
+        putWhere(page, importInto, now)
         if (covers.fileFor(page.key).exists()) page.coverAt = now
         libraryChanged()
         readTexts()
@@ -308,6 +309,18 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     /** The same as tapping something on the home screen. */
     fun homeAction(what: String) = onHome(JSONObject().put("what", what))
 
+    /** Where a new item belongs, if a group or folder was open when it was added. */
+    private var importInto: JSONObject? = null
+    private var openInto: JSONObject? = null
+    private fun putWhere(page: Page, message: JSONObject?, now: Long) {
+        if (message == null || message.isNull("group")) return
+        val group = message.optString("group")
+        if (library.groups.any { it.name == group }) library.move(page, group, if (message.isNull("folder")) null else message.optString("folder"), now)
+    }
+
+    /** The items a message is about, when it is about several. */
+    private fun many(message: JSONObject): List<Page> = message.optJSONArray("urls")?.let { a -> List(a.length()) { a.getString(it) }.mapNotNull(library::find) }.orEmpty()
+
     private fun onHome(message: JSONObject) {
         val now = System.currentTimeMillis()
         val page = if (message.isNull("url")) null else library.find(message.getString("url"))
@@ -315,23 +328,35 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         when (message.getString("what")) {
             "open" -> {
                 lookFor = if (message.isNull("find") || !message.has("find")) null else message
+                openInto = message.takeIf { page == null }
                 open(message.getString("url"))
             }
             "find" -> find(message.getString("text"))
-            "later" -> saveOffline(library.add(message.getString("url"), now))
+            "later" -> library.add(message.getString("url"), now).let { putWhere(it, message, now); saveOffline(it) }
             "save" -> page?.let(::saveOffline)
             "favourite" -> change { favourite = !favourite }
-            "status" -> change { status = Status.valueOf(message.getString("status")) }
+            "status" -> change { mark(Status.valueOf(message.getString("status")), now) }
             "rename" -> change { title = message.getString("name"); renamed = true }
-            "group" -> change { message.getString("name").let { if (!groups.remove(it)) groups += it } }
+            "group" -> change { message.getString("name").let { if (groups.remove(it)) folders.remove(it) else groups += it } }
             "editGroup" -> {
                 val name = message.getString("name")
                 library.editGroup(if (message.isNull("old")) null else message.getString("old"), name, message.getString("colour"), now, message.optString("cover"))
                 if (page != null) change { groups += name } else libraryChanged()
             }
             "deleteGroup" -> { library.deleteGroup(message.getString("name"), now); libraryChanged() }
+            "editFolder" -> {
+                val group = message.getString("group")
+                library.editFolder(group, if (message.isNull("old")) null else message.getString("old"), message.getString("name"), now)
+                for (p in many(message)) library.move(p, group, message.getString("name"), now)
+                libraryChanged()
+            }
+            "deleteFolder" -> { library.deleteFolder(message.getString("group"), message.getString("name"), now); libraryChanged() }
+            "look" -> { library.look(message.getString("group"), if (message.isNull("folder")) null else message.getString("folder"), message.getJSONObject("look")); libraryChanged() }
+            "move" -> { for (p in many(message)) library.move(p, message.getString("group"), if (message.isNull("folder")) null else message.getString("folder"), now); libraryChanged() }
+            "statusOf" -> { for (p in many(message)) { p.mark(Status.valueOf(message.getString("status")), now); p.changedAt = now }; libraryChanged() }
+            "removeAll" -> for (p in many(message)) remove(p)
             "remove" -> page?.let(::remove)
-            "import" -> pickFiles.launch(Docs.mimes(office = true))
+            "import" -> { importInto = message; pickFiles.launch(Docs.mimes(office = true)) }
             "paste" -> {
                 val text = getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)
                 val url = text?.toString()?.let(InkStore::toAddress)
@@ -855,7 +880,8 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         resumeAt = page?.place
         if (page != null) {
             page.opened = System.currentTimeMillis()
-            if (page.status == Status.TO_READ) page.status = Status.READING
+            if (page.startedAt == 0L && page.status != Status.FINISHED) page.startedAt = page.opened
+            if (page.status == Status.TO_READ) page.mark(Status.READING, page.opened)
         }
         libraryChanged()
         document = try {
@@ -889,11 +915,13 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
     private fun keepOpenPage() {
         val url = key ?: return
         val now = System.currentTimeMillis()
+        val isNew = library.find(url) == null
         val page = library.add(url, now).apply {
             opened = now
-            if (status == Status.TO_READ) status = Status.READING
+            if (status == Status.TO_READ) mark(Status.READING, now)
             notes = document?.count ?: 0
         }
+        if (isNew && openInto?.optString("url")?.let(InkStore::pageKey) == url) putWhere(page, openInto, now)
         named(url, web.title)
         saveOffline(page)
         rememberPlace()
@@ -1190,6 +1218,9 @@ class MainActivity : ComponentActivity(), InkWebView.Listener {
         night.setOnClickListener { settings.edit().putBoolean(NIGHT_PAGES, !web.night).apply(); showNight() }
         showNight()
         findViewById<View>(R.id.home).setOnClickListener { showLibrary() }
+        findViewById<View>(R.id.logo).setOnClickListener { showLibrary(); home.top() }
+        // A phone has no room for both. Its back gesture does what the arrow does.
+        if (resources.configuration.screenWidthDp < 600) findViewById<View>(R.id.home).visibility = View.GONE
         findViewById<View>(R.id.keep).setOnClickListener { keepOpenPage() }
         findViewById<View>(R.id.title_box).setOnClickListener { editLink() }
     }

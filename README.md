@@ -14,6 +14,7 @@ ELIO is an Android reading app for phones and tablets with a pen. A computer can
 - Ebooks (EPUB) with chapters and your own text size. Notes and highlights hold on to single words, so they stay right at any size and on any screen.
 - PDFs, HTML and text files. Word, Excel and PowerPoint files become PDFs through your own Google Drive.
 - Pen, highlighter, typed text and comments on all of them, with undo and redo. The pen writes while your fingers scroll and zoom.
+- Groups with folders in them, sorted by name, date or by hand.
 - A lasso to move, copy, recolour or delete what you wrote.
 - Any page, file or book as a PDF with your notes on it.
 - Search through titles, the full text of everything and your own notes.

@@ -106,4 +106,5 @@
     <string name="update_installing">Installing. ELIO closes for a moment, then you can open it again</string>
     <string name="update_stopped">Update stopped. Nothing was changed</string>
     <string name="updated">ELIO is now version %1$s</string>
+    <string name="start_page">Home</string>
 </resources>

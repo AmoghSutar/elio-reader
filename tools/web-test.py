@@ -107,7 +107,7 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 with sync_playwright() as p:
     browser = p.chromium.launch()
     paper = browser.new_page(); paper.set_content(paragraphs); pdf = paper.pdf(); paper.close()
-    add('library', 'groups', [dict(name='Study', colour='lime')])
+    add('library', 'groups', [dict(name='Study', colour='lime', folders=[dict(name='Control Theory'), dict(name='Data Science')])])
     add('aa', 'meta', meta(SITE, 'Saved page')); add('aa', 'copy', saved(files)); add('aa', 'ink', ink)
     add('bb', 'meta', meta('https://d' + 'a' * 32 + '.elio.local/', 'A document', 'doc')); add('bb', 'view', pdf); add('bb', 'ink', {**ink, 'strokes': [stroke(100, 400, True)], 'layoutWidth': 900})
     add('cc', 'meta', meta(SITE + 'x', 'Only a link')); add('dd', 'meta', dict(url='x', removedAt=3))
@@ -117,12 +117,14 @@ with sync_playwright() as p:
     context.route('https://www.googleapis.com/**', drive)
     outside = []
     context.on('request', lambda r: outside.append(r.url) if not r.url.startswith(('http://127.0.0.1', 'blob:', 'data:', 'https://www.googleapis.com')) else None)
+    def again():
+        web.reload(); web.evaluate("(tab = 'all', draw(true))")
     home = f'http://127.0.0.1:{server.server_port}/app/'
     web.goto(home); web.wait_for_selector('#welcome:has-text("Continue with Google")')
     web.goto(home + '#access_token=stolen&state=wrong&expires_in=9'); web.reload()
     assert not web.evaluate('sessionStorage.elioToken'), 'a pass nobody asked for was accepted'
     web.evaluate("sessionStorage.elioToken = 'secret'; sessionStorage.elioUntil = Date.now() + 9e6; localStorage.elioEmail = 'me@example.org'")
-    web.reload(); web.wait_for_selector('.card'); assert web.locator('.card').count() == 4, 'removed items must not show'
+    again(); web.wait_for_selector('.card'); assert web.locator('.card').count() == 4, 'removed items must not show'
 
     def read(name):
         web.click(f'.card:has-text("{name}") .open'); web.wait_for_timeout(3000)
@@ -146,12 +148,12 @@ with sync_playwright() as p:
     web.click('#back'); web.wait_for_selector('#home', state='visible')
     web.click('.card:has-text("Only a link") .open'); web.wait_for_selector('#note:has-text("Not saved yet")'); web.click('#back')
     read('Blanks itself'); web.wait_for_timeout(2500); assert len(web.frames[-1].inner_text('body')) > 5000, 'a page that blanks itself must be shown without scripts'
-    web.reload(); web.wait_for_selector('#paper iframe'); web.click('#back')
+    again(); web.wait_for_selector('#paper iframe'); web.click('#back')
     # A book: chapters, contents, its own style, and ink that stays on its word at another text size.
     add('b1', 'meta', meta('https://d' + 'c' * 32 + '.elio.local/', 'The Garden', 'book')); add('b1', 'doc', epub())
     add('b2', 'meta', meta('https://d' + 'd' * 32 + '.elio.local/', 'Locked', 'book')); add('b2', 'doc', epub(locked=True))
     word = 40; add('b1', 'ink', dict(format=2, url='x', layoutWidth=1000, notes=[], strokes=[dict(color=-8960, size=30, highlighter=True, anchor=dict(text=f'w:{word}@20', n=0, x=100, y=200), points=[100, 215, .5, 0, 180, 215, .5, 90])]))
-    web.reload(); web.wait_for_selector('.card:has-text("The Garden")')
+    again(); web.wait_for_selector('.card:has-text("The Garden")')
     book = read('The Garden')
     look = book.evaluate('[getComputedStyle(document.querySelector("h1")).color, getComputedStyle(document.querySelector("h1")).fontSize, getComputedStyle(document.querySelector("p")).fontSize, window.bad ?? 0, document.querySelector("img").naturalWidth > 0]')
     assert look == ['rgb(200, 0, 0)', '40px', '20px', 0, True], look
@@ -190,17 +192,26 @@ with sync_playwright() as p:
     link = json.loads(made[-1][1]); assert link['url'] == 'https://news.example/a?b=1' and link['wanted'] is True, link
     listing[:] = [f for f in listing if f['appProperties']['key'] != 'dd']
     gone = hashlib.sha256(b'https://gone.example/').hexdigest()[:32]; add(gone, 'meta', dict(url='https://gone.example/', removedAt=5))
-    web.reload(); web.wait_for_selector('.card'); web.fill('#search', 'https://gone.example'); web.press('#search', 'Enter'); web.click('#sheet .big.main')
-    web.wait_for_selector('.card:has-text("gone.example")'); web.reload(); web.wait_for_selector('.card:has-text("gone.example")')
+    again(); web.wait_for_selector('.card'); web.fill('#search', 'https://gone.example'); web.press('#search', 'Enter'); web.click('#sheet .big.main')
+    web.wait_for_selector('.card:has-text("gone.example")'); again(); web.wait_for_selector('.card:has-text("gone.example")')
     web.click('#add'); web.wait_for_timeout(300); web.screenshot(path='/tmp/add.png'); href = web.get_attribute('#sheet a.drag', 'href'); web.keyboard.press('Escape')
     other = context.new_page(); context.route('https://shop.example/**', lambda r: r.fulfill(body='<title>Shop 1</title>', content_type='text/html')); other.goto('https://shop.example/x')
     with other.expect_popup() as up: other.evaluate(href.replace('javascript:', '', 1))
     assert '#add?url=https%3A%2F%2Fshop.example%2Fx&title=Shop%201' in up.value.url, up.value.url
     up.value.close(); other.close()
+    # A folder: numbers count as numbers, and what is added there belongs there.
+    for i, n in enumerate((10, 2, 1)): add(f'f{i}', 'meta', {**meta(f'https://d{i:032x}.elio.local/', f'Lecture {n}', 'pdf'), 'groups': ['Study'], 'folders': {'Study': 'Control Theory'}, 'status': 'FINISHED' if n == 1 else 'TO_READ', 'finishedAt': 9 if n == 1 else 0})
+    web.reload(); web.wait_for_selector('.group:has-text("Study")'); web.click('.group:has-text("Study")'); web.wait_for_selector('.folder:has-text("3 items · 1 finished")')
+    web.click('.folder:has-text("Control Theory")'); web.wait_for_selector('.line')
+    assert web.locator('.line h3').all_text_contents() == ['Lecture 1', 'Lecture 2', 'Lecture 10'], web.locator('.line h3').all_text_contents()
+    web.click('.pill:has-text("Name")'); web.click('#sheet .row:has-text("Date added")'); web.screenshot(path='/tmp/folder.png')
+    web.click('#add'); web.fill('#sheet input[type=url]', 'https://news.example/in-folder'); web.click('#sheet button:has-text("Save link")'); web.wait_for_selector('.line:has-text("in-folder")')
+    link = json.loads(made[-1][1]); assert link['groups'] == ['Study'] and link['folders'] == {'Study': 'Control Theory'}, link
+    web.keyboard.press('Escape'); assert web.locator('.folder').count() == 2; web.click('.badge'); web.wait_for_selector('.groups')
     # Words inside items, from the text the devices put on Drive, and typed notes.
     add('b1', 'text', '\n'.join(f'Chapter {i}, paragraph {j}. {words}' for i in range(3) for j in range(30)))
     add('bb', 'text', 'first page\fsecond page with zebra stripes\fthird')
-    web.reload(); web.wait_for_selector('.card'); web.fill('#search', 'chapter 2, paragraph 17'); web.wait_for_selector('.found button:has-text("The Garden")'); web.click('.found button')
+    again(); web.wait_for_selector('.card'); web.fill('#search', 'chapter 2, paragraph 17'); web.wait_for_selector('.found button:has-text("The Garden")'); web.click('.found button')
     web.wait_for_timeout(2500); f = web.frames[-1]
     where = f.evaluate("(() => { const p = [...document.querySelectorAll('p')].find(p => p.textContent.startsWith('Chapter 2, paragraph 17.')); return p.getBoundingClientRect().top / innerHeight; })()"); assert .2 < where < .5, where
     web.click('#back'); web.fill('#search', 'zebra'); web.wait_for_selector('.found small:has-text("page 2")'); web.screenshot(path='/tmp/found.png'); web.fill('#search', 'from'); web.fill('#search', '')

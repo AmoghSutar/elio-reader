@@ -110,6 +110,8 @@ class DeviceFiles(private val library: Library, private val ink: InkStore, priva
         p.changedAt = from.changedAt; p.notedAt = from.notedAt; p.wanted = from.wanted
         if (p.width == 0) p.width = from.width
         p.groups.clear(); p.groups += from.groups
+        p.folders.clear(); p.folders += from.folders
+        p.startedAt = from.startedAt; p.finishedAt = from.finishedAt
         p.aliases += from.aliases
         o.optJSONObject("doc")?.let { info -> docOf(p)?.let { if (!File(it, "info.json").exists()) { it.mkdirs(); File(it, "info.json").writeText(info.toString()) } } }
     }
@@ -123,7 +125,13 @@ class DeviceFiles(private val library: Library, private val ink: InkStore, priva
             .put("groups", JSONArray(p.groups.sorted())).put("progress", p.progress).put("place", p.place).put("width", p.width)
             .put("changedAt", p.changedAt).put("notedAt", p.notedAt)
             .put("doc", info?.let { JSONObject().put("name", it.optString("name")).put("mime", it.optString("mime")).put("kind", it.optString("kind")).put("size", it.optLong("size")) })
-            .apply { if (p.wanted) put("wanted", true) }       // left out otherwise, which is also what older versions write
+            .apply {
+                // Also when it is empty, or taking the last item out of a folder would look like an older version that says nothing about folders.
+                if (p.groups.isNotEmpty()) put("folders", JSONObject(p.folders.toMap()))
+                if (p.startedAt > 0) put("startedAt", p.startedAt)
+                if (p.finishedAt > 0) put("finishedAt", p.finishedAt)
+                if (p.wanted) put("wanted", true)
+            }       // left out otherwise, which is also what older versions write
 
     private fun groupsJson(groups: List<Group>) = JSONArray().also { a -> groups.forEach { a.put(it.toJson()) } }.toString()
     private fun groupsFrom(text: String) = JSONArray(text).let { a -> List(a.length()) { Group.fromJson(a.getJSONObject(it)) } }
